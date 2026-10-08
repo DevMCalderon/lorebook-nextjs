@@ -133,101 +133,114 @@ export function EntityEditorInner({
   }
 
   return (
-    // pb-20 deja espacio al final para que la barra flotante no tape el último texto.
-    <div className="flex flex-col gap-1 mt-1 pb-20" data-entity-palette>
-      <Input
-        type="text"
-        value={name}
-        onChange={handleNameChange}
-        placeholder="Entity name"
-        className="text-center text-2xl md:text-3xl h-14 font-semibold focus-visible:border-none focus-visible:ring-1 "
-      />
-      <BlockNoteView editor={editor} data-entity-editor />
-      <EntityMinimap editor={editor} />
+    // pb-16 deja espacio al final para que el botón flotante del esquema (en pantallas
+    // pequeñas) no tape el último texto.
+    <div className="flex flex-col gap-1" data-entity-palette>
+      {/* Barra superior: se queda pegada arriba mientras haces scroll. Al ser "sticky"
+          ocupa su propio espacio, así que no tapa el título de la ficha. */}
+      <div className="sticky top-0 z-30 flex flex-col w-full items-center gap-1 self-center border border-[color:var(--entity-minimap-border)] bg-[color:var(--entity-minimap-background)] px-2 py-1 text-[color:var(--entity-minimap-title-color)] shadow-lg backdrop-blur gap-1">
+        <div className="w-full flex justify-between items-center gap-2">
+          <div className="flex gap-2">
+            <BackLink />
 
-      {/* Barra flotante: siempre visible en la parte inferior de la pantalla */}
-      <div className="fixed bottom-4 left-1/2 z-30 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-1 rounded-full border border-[color:var(--entity-minimap-border)] bg-[color:var(--entity-minimap-background)] px-2 py-1 text-[color:var(--entity-minimap-title-color)] shadow-lg backdrop-blur">
-        <BackLink />
+            <Input
+              type="text"
+              value={name}
+              onChange={handleNameChange}
+              placeholder="Entity name"
+              className="text-xl! font-semibold focus-visible:border-none focus-visible:ring-1 border-[0.5] border-transparent hover:border hover:border-slate-400 text-ellipsis max-w-80 overflow-scroll"
+            />
 
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Undo"
-          title="Undo"
-          className={TOOLBAR_BUTTON_HOVER_CLASS}
-          onClick={handleUndo}
-        >
-          <Undo2 className="size-4" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Redo"
-          title="Redo"
-          className={TOOLBAR_BUTTON_HOVER_CLASS}
-          onClick={handleRedo}
-        >
-          <Redo2 className="size-4" />
-        </Button>
-
-        {savedEntityId ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            nativeButton={false}
-            title="Version history"
-            aria-label="Version history"
-            className={TOOLBAR_BUTTON_HOVER_CLASS}
-            render={
-              <Link href={`/entities/${savedEntityId}/history`}>
-                <RotateCcwClock className="size-4" />
-              </Link>
-            }
-          ></Button>
-        ) : (
-          // Mientras la ficha no tiene id, reservamos el espacio del botón de historial
-          // (invisible y desactivado) para que la barra no se mueva al aparecer.
-          <Button
-            variant="ghost"
-            size="icon"
-            disabled
-            tabIndex={-1}
-            aria-hidden="true"
-            className="invisible"
-          >
-            <RotateCcwClock className="size-4" />
-          </Button>
-        )}
-
-        {/* Separador visual entre las acciones y el estado de guardado */}
-        <div
-          className="mx-1 h-5 w-px bg-current opacity-20"
-          aria-hidden="true"
-        />
-
-        {/* Estado de guardado: todos los estados ocupan la misma celda de la grilla y
+            {/* Estado de guardado: todos los estados ocupan la misma celda de la grilla y
             solo el activo es visible, así el ancho siempre es el del texto más largo.
             En móvil solo se ve el ícono; el texto sigue disponible para lectores de pantalla. */}
-        <div
-          role="status"
-          className="grid items-center whitespace-nowrap px-2 text-sm opacity-70"
-        >
-          {SAVE_STATUSES.map((saveStatus) => {
-            const { Icon, label } = SAVE_STATUS_DISPLAY[saveStatus];
-            const isActive = saveStatus === status;
+            <div
+              role="status"
+              className="grid items-center whitespace-nowrap text-sm opacity-70 w-full"
+            >
+              {SAVE_STATUSES.map((saveStatus) => {
+                const { Icon, label } = SAVE_STATUS_DISPLAY[saveStatus];
+                const isActive = saveStatus === status;
 
-            return (
-              <div
-                key={saveStatus}
-                className={`col-start-1 row-start-1 flex items-center gap-2 mx-auto ${isActive ? "" : "invisible"}`}
-              >
-                <Icon className="size-4" />
-                <span className="sr-only sm:not-sr-only">{label}</span>
-              </div>
-            );
-          })}
+                return (
+                  <div
+                    key={saveStatus}
+                    className={`col-start-1 row-start-1 flex gap-2 ${isActive ? "" : "invisible"}`}
+                  >
+                    <Icon className="size-4" />
+                    <span className="sr-only sm:not-sr-only">{label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {savedEntityId ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              nativeButton={false}
+              title="Version history"
+              aria-label="Version history"
+              className={TOOLBAR_BUTTON_HOVER_CLASS}
+              render={
+                <Link href={`/entities/${savedEntityId}/history`}>
+                  <RotateCcwClock className="size-6" />
+                </Link>
+              }
+            ></Button>
+          ) : (
+            // Mientras la ficha no tiene id, reservamos el espacio del botón de historial
+            // (invisible y desactivado) para que la barra no se mueva al aparecer.
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled
+              tabIndex={-1}
+              aria-hidden="true"
+              className="invisible"
+            >
+              <RotateCcwClock className="size-4" />
+            </Button>
+          )}
+        </div>
+
+        <div className="w-full flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Undo"
+            title="Undo"
+            className={TOOLBAR_BUTTON_HOVER_CLASS}
+            onClick={handleUndo}
+          >
+            <Undo2 className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Redo"
+            title="Redo"
+            className={TOOLBAR_BUTTON_HOVER_CLASS}
+            onClick={handleRedo}
+          >
+            <Redo2 className="size-4" />
+          </Button>
+
+          {/* Separador visual entre las acciones y el estado de guardado */}
+          <div
+            className="mx-1 h-5 w-px bg-current opacity-20"
+            aria-hidden="true"
+          />
         </div>
       </div>
+
+      <BlockNoteView
+        editor={editor}
+        data-entity-editor
+        className="max-w-3xl mx-auto"
+      />
+      <EntityMinimap editor={editor} />
     </div>
   );
 }

@@ -12,13 +12,13 @@ export function BackLink({ href = "/", label = "" }: Props) {
     <Button
       variant="ghost"
       size="icon"
+      nativeButton={false}
       title="Go back"
       aria-label="go back"
-      nativeButton={false}
       className="text-sm md:text-base"
       render={
         <Link href={href}>
-          <ArrowLeft className="size-4" />
+          <ArrowLeft className="size-6" />
           {label}
         </Link>
       }

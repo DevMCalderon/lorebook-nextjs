@@ -68,14 +68,14 @@
    54px back from the sm breakpoint (640px) up. */
 
 [data-entity-editor] .bn-editor {
-  padding-inline: 10px;
+  padding-inline: 54px;
 }
 
-@media (min-width: 640px) {
+/* @media (min-width: 640px) {
   [data-entity-editor] .bn-editor {
     padding-inline: 54px;
   }
-}
+} */
 
 /* ---------- Heading colors and weights ----------
    One rule per level, so each color and weight can be tuned on its own.
@@ -139,7 +139,7 @@
 }
 
 [data-entity-editor] [data-content-type="heading"][data-level="2"] {
-  --level: 1.7em;
+  --level: 1.5em;
 }
 [data-entity-editor] [data-content-type="heading"][data-level="3"] {
   --level: 1.2em;
@@ -154,9 +154,8 @@
 [data-entity-editor] [data-prev-level="1"] {
   --prev-level: 2.5em;
 }
-
 [data-entity-editor] [data-prev-level="2"] {
-  --prev-level: 1.7em;
+  --prev-level: 1.5em;
 }
 [data-entity-editor] [data-prev-level="3"] {
   --prev-level: 1.2em;
