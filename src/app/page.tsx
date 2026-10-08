@@ -26,7 +26,7 @@ export default async function Home() {
       </div>
 
       {entities.length === 0 && (
-        <p className="text-gray-500">
+        <p className="text-lg text-gray-500 text-center">
           You don&apos;t have any entities yet. Create your first one.
         </p>
       )}
