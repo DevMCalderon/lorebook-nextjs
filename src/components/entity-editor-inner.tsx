@@ -14,6 +14,7 @@ import {
 } from "@/app/entities/actions/entity-actions";
 import { Input } from "@/components/ui/input";
 import { BackLink } from "@/components/back-link";
+import { EntityMinimap } from "@/components/entity-minimap";
 import Link from "next/link";
 import { Button } from "./ui/button";
 import {
@@ -98,7 +99,7 @@ export function EntityEditorInner({
   }
 
   return (
-    <div className="mb-4">
+    <div className="mb-4" data-entity-palette>
       <div className="flex justify-center items-center mb-4 gap-4">
         <BackLink />
 
@@ -151,6 +152,7 @@ export function EntityEditorInner({
         className="text-center md:text-3xl h-10 font-semibold mb-4 focus-visible:border-none focus-visible:ring-1 "
       />
       <BlockNoteView editor={editor} data-entity-editor />
+      <EntityMinimap editor={editor} />
     </div>
   );
 }

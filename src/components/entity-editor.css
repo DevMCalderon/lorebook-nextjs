@@ -1,41 +1,80 @@
-/* ---------- Text color, heading colors and highlight, per color scheme ----------
-   BlockNote picks a light or dark scheme from the system preference, so we set
-   the variables for both. The :is() part matches the element that carries the
-   data-entity-editor attribute whether BlockNote puts it on .bn-root or on
-   .bn-container, and keeps our rules stronger than BlockNote's defaults. */
+/* ---------- Palette shared by the editor and the minimap ----------
+   Defined on :root so every consumer can see it: the editor, the desktop
+   minimap, and the mobile Sheet, which renders in a portal outside the
+   editor's DOM tree. BlockNote picks its light or dark scheme from the
+   system preference, so we follow the same media query.
+   Keep the dark --entity-minimap-background in sync with the dark editor
+   background (--bn-colors-editor-background) set below. */
 
-:is(.bn-root, .bn-container)[data-entity-editor][data-color-scheme="light"] {
-  --bn-colors-editor-text: #1f2937;
-  --entity-editor-heading-highlight-color: #fde68a;
-
+:root {
   --entity-editor-heading-1-color: #c2410c;
   --entity-editor-heading-2-color: #0e7490;
   --entity-editor-heading-3-color: #15803d;
   --entity-editor-heading-4-color: #be185d;
   --entity-editor-heading-5-color: #6d28d9;
+
+  --entity-minimap-background: rgba(255, 255, 255, 0.85);
+  --entity-minimap-border: rgba(0, 0, 0, 0.12);
+  --entity-minimap-hover-background: rgba(0, 0, 0, 0.06);
+  --entity-minimap-title-color: #1f2937;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --entity-editor-heading-1-color: #ffd67d;
+    --entity-editor-heading-2-color: #9dffff;
+    --entity-editor-heading-3-color: #b8f5a0;
+    --entity-editor-heading-4-color: #f5a3d9;
+    --entity-editor-heading-5-color: #c4b5fd;
+
+    --entity-minimap-background: rgba(36, 39, 54, 0.9);
+    --entity-minimap-border: rgba(255, 255, 255, 0.15);
+    --entity-minimap-hover-background: rgba(255, 255, 255, 0.1);
+    --entity-minimap-title-color: #e5e7eb;
+  }
+}
+
+/* ---------- Text color and highlight, per BlockNote color scheme ----------
+   The :is() part matches the element that carries the data-entity-editor
+   attribute whether BlockNote puts it on .bn-root or on .bn-container, and
+   keeps our rules stronger than BlockNote's defaults. */
+
+:is(.bn-root, .bn-container)[data-entity-editor][data-color-scheme="light"] {
+  --bn-colors-editor-text: #1f2937;
+  --entity-editor-heading-highlight-color: #fde68a;
 }
 
 :is(.bn-root, .bn-container)[data-entity-editor][data-color-scheme="dark"] {
   --bn-colors-editor-text: #e5e7eb;
   --bn-colors-editor-background: #242736;
   --entity-editor-heading-highlight-color: rgba(250, 204, 21, 0.3);
-
-  --entity-editor-heading-1-color: #ffd67d;
-  --entity-editor-heading-2-color: #9dffff;
-  --entity-editor-heading-3-color: #b8f5a0;
-  --entity-editor-heading-4-color: #f5a3d9;
-  --entity-editor-heading-5-color: #c4b5fd;
 }
 
 /* ---------- Default text size ----------
    Headings below are sized in em, so they scale together with this value. */
 
 [data-entity-editor] {
-  --entity-editor-font-size: 16px;
+  --entity-editor-font-size: 15.5px;
 }
 
 [data-entity-editor] .bn-editor {
   font-size: var(--entity-editor-font-size);
+}
+
+/* ---------- Editor side padding ----------
+   BlockNote adds 54px of horizontal padding to .bn-editor, which is the room
+   its side menu (the + and drag handle) needs on desktop. On small screens we
+   remove it so the text can use the full width, and bring it back from the
+   md breakpoint (768px) up. */
+
+[data-entity-editor] .bn-editor {
+  padding-inline: 10px;
+}
+
+@media (min-width: 640px) {
+  [data-entity-editor] .bn-editor {
+    padding-inline: 54px;
+  }
 }
 
 /* ---------- Heading colors and weights ----------
@@ -61,7 +100,7 @@
   [data-content-type="heading"][data-level="2"]
   .bn-inline-content {
   width: fit-content;
-  padding-inline: 0.5em;
+  padding-inline: 0.4em;
   color: var(--entity-editor-heading-2-color);
   font-weight: 700;
 }
@@ -70,7 +109,7 @@
   [data-content-type="heading"][data-level="3"]
   .bn-inline-content {
   color: var(--entity-editor-heading-3-color);
-  padding-inline: 1em;
+  padding-inline: 0.8em;
   font-weight: 700;
 }
 
@@ -78,7 +117,7 @@
   [data-content-type="heading"][data-level="4"]
   .bn-inline-content {
   color: var(--entity-editor-heading-4-color);
-  padding-inline: 1.5em;
+  padding-inline: 1.2em;
   font-weight: 700;
 }
 
@@ -86,7 +125,7 @@
   [data-content-type="heading"][data-level="5"]
   .bn-inline-content {
   color: var(--entity-editor-heading-5-color);
-  padding-inline: 2em;
+  padding-inline: 1.6em;
   font-weight: 700;
 }
 
@@ -96,11 +135,11 @@
 
 [data-entity-editor] [data-content-type="heading"]:not([data-level]),
 [data-entity-editor] [data-content-type="heading"][data-level="1"] {
-  --level: 1.5em;
+  --level: 2.5em;
 }
 
 [data-entity-editor] [data-content-type="heading"][data-level="2"] {
-  --level: 1.3em;
+  --level: 1.7em;
 }
 [data-entity-editor] [data-content-type="heading"][data-level="3"] {
   --level: 1.2em;
@@ -113,11 +152,11 @@
 }
 
 [data-entity-editor] [data-prev-level="1"] {
-  --prev-level: 1.5em;
+  --prev-level: 2.5em;
 }
 
 [data-entity-editor] [data-prev-level="2"] {
-  --prev-level: 1.3em;
+  --prev-level: 1.7em;
 }
 [data-entity-editor] [data-prev-level="3"] {
   --prev-level: 1.2em;

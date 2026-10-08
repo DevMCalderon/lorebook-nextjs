@@ -35,7 +35,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <span>The app for world-building writers</span>
           </Link>
         </div>
-        <main className="w-full max-w-3xl mx-auto px-4">{children}</main>
+        <main className="w-full max-w-3xl mx-auto md:px-4">{children}</main>
       </body>
     </html>
   );
