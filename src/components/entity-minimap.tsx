@@ -150,7 +150,8 @@ export function EntityMinimap({ editor }: Props) {
         />
       </nav>
 
-      {/* Smaller screens: floating button that opens the outline in a Sheet */}
+      {/* Smaller screens: floating button that opens the outline in a Sheet.
+          It sits above the floating action bar (bottom-20) so they don't overlap. */}
       <Sheet
         open={isSheetOpen}
         onOpenChange={setIsSheetOpen}
@@ -162,7 +163,7 @@ export function EntityMinimap({ editor }: Props) {
               variant="outline"
               size="icon"
               aria-label="Open entity outline"
-              className="fixed bottom-4 right-4 z-20 size-12 rounded-full shadow-lg 2xl:hidden"
+              className="fixed bottom-20 right-4 z-20 size-12 rounded-full shadow-lg 2xl:hidden"
             >
               <ListTree size={22} aria-hidden="true" />
             </Button>

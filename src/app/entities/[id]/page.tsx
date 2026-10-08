@@ -15,13 +15,11 @@ export default async function EntityPage({
 
   return (
     <>
-      <div className="mt-4">
-        <EntityEditor
-          entityId={entity.id}
-          initialName={entity.name}
-          initialContent={entity.content as Block[]}
-        />
-      </div>
+      <EntityEditor
+        entityId={entity.id}
+        initialName={entity.name}
+        initialContent={entity.content as Block[]}
+      />
     </>
   );
 }

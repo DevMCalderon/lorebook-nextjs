@@ -20,9 +20,12 @@ import { Button } from "./ui/button";
 import {
   LoaderCircle,
   MessageCircleMore,
+  Redo2,
   RotateCcwClock,
   SaveCheck,
   SaveOff,
+  Undo2,
+  type LucideIcon,
 } from "lucide-react";
 
 type Props = {
@@ -31,7 +34,28 @@ type Props = {
   initialContent?: Block[];
 };
 
+type SaveStatus = "idle" | "unsaved" | "saving" | "saved";
+
 const SAVE_DELAY_MS = 1500;
+
+// Ícono y texto de cada estado de guardado. Se dibujan todos a la vez (solo uno visible)
+// para que el área del estado siempre mida lo mismo y la barra no se mueva.
+const SAVE_STATUS_DISPLAY: Record<
+  SaveStatus,
+  { Icon: LucideIcon; label: string }
+> = {
+  idle: { Icon: MessageCircleMore, label: "No new changes" },
+  unsaved: { Icon: SaveOff, label: "Unsaved changes" },
+  saving: { Icon: LoaderCircle, label: "Saving..." },
+  saved: { Icon: SaveCheck, label: "Saved" },
+};
+
+const SAVE_STATUSES = Object.keys(SAVE_STATUS_DISPLAY) as SaveStatus[];
+
+// Hover colors for the floating bar buttons, taken from the shared palette so
+// they stay readable in both the light and the dark scheme.
+const TOOLBAR_BUTTON_HOVER_CLASS =
+  "hover:bg-[color:var(--entity-minimap-hover-background)] hover:text-[color:var(--entity-minimap-title-color)]";
 
 export function EntityEditorInner({
   entityId,
@@ -40,9 +64,7 @@ export function EntityEditorInner({
 }: Props) {
   const router = useRouter();
   const [name, setName] = useState(initialName ?? "");
-  const [status, setStatus] = useState<"idle" | "unsaved" | "saving" | "saved">(
-    "idle",
-  );
+  const [status, setStatus] = useState<SaveStatus>("idle");
 
   // Estado con el id, solo para dibujar en pantalla (por ejemplo, mostrar el botón de historial).
   // Empieza con el id que llega por props (undefined si la ficha es nueva).
@@ -87,6 +109,7 @@ export function EntityEditorInner({
   }, [performSave]);
 
   // Se dispara cada vez que cambia el contenido del editor (escribir, borrar, formatear...)
+  // Deshacer y rehacer también cuentan como cambios, así que activan el autoguardado.
   useEditorChange(() => {
     scheduleSave();
   }, editor);
@@ -98,61 +121,113 @@ export function EntityEditorInner({
     scheduleSave();
   }
 
+  // Después de deshacer/rehacer devolvemos el foco al editor para seguir escribiendo.
+  function handleUndo() {
+    editor.undo();
+    editor.focus();
+  }
+
+  function handleRedo() {
+    editor.redo();
+    editor.focus();
+  }
+
   return (
-    <div className="mb-4" data-entity-palette>
-      <div className="flex justify-center items-center mb-4 gap-4">
-        <BackLink />
-
-        {savedEntityId && (
-          <Button
-            variant="ghost"
-            size="default"
-            nativeButton={false}
-            className="text-base"
-            render={
-              <Link href={`/entities/${savedEntityId}/history`}>
-                <RotateCcwClock className="size-4" /> Version history
-              </Link>
-            }
-          ></Button>
-        )}
-
-        <div className="flex gap-2 items-center text-gray-500 whitespace-nowrap px-2.5">
-          {status === "idle" && (
-            <>
-              <MessageCircleMore className="size-4" />
-              No new changes
-            </>
-          )}
-          {status === "saving" && (
-            <>
-              <LoaderCircle className="size-4" />
-              Saving...
-            </>
-          )}
-          {status === "saved" && (
-            <>
-              <SaveCheck className="size-4" />
-              Saved
-            </>
-          )}
-          {status === "unsaved" && (
-            <>
-              <SaveOff className="size-4" />
-              Unsaved changes
-            </>
-          )}
-        </div>
-      </div>
+    // pb-20 deja espacio al final para que la barra flotante no tape el último texto.
+    <div className="flex flex-col gap-1 mt-1 pb-20" data-entity-palette>
       <Input
         type="text"
         value={name}
         onChange={handleNameChange}
         placeholder="Entity name"
-        className="text-center md:text-3xl h-10 font-semibold mb-4 focus-visible:border-none focus-visible:ring-1 "
+        className="text-center text-2xl md:text-3xl h-14 font-semibold focus-visible:border-none focus-visible:ring-1 "
       />
       <BlockNoteView editor={editor} data-entity-editor />
       <EntityMinimap editor={editor} />
+
+      {/* Barra flotante: siempre visible en la parte inferior de la pantalla */}
+      <div className="fixed bottom-4 left-1/2 z-30 flex w-max max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-1 rounded-full border border-[color:var(--entity-minimap-border)] bg-[color:var(--entity-minimap-background)] px-2 py-1 text-[color:var(--entity-minimap-title-color)] shadow-lg backdrop-blur">
+        <BackLink />
+
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Undo"
+          title="Undo"
+          className={TOOLBAR_BUTTON_HOVER_CLASS}
+          onClick={handleUndo}
+        >
+          <Undo2 className="size-4" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Redo"
+          title="Redo"
+          className={TOOLBAR_BUTTON_HOVER_CLASS}
+          onClick={handleRedo}
+        >
+          <Redo2 className="size-4" />
+        </Button>
+
+        {savedEntityId ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            nativeButton={false}
+            title="Version history"
+            aria-label="Version history"
+            className={TOOLBAR_BUTTON_HOVER_CLASS}
+            render={
+              <Link href={`/entities/${savedEntityId}/history`}>
+                <RotateCcwClock className="size-4" />
+              </Link>
+            }
+          ></Button>
+        ) : (
+          // Mientras la ficha no tiene id, reservamos el espacio del botón de historial
+          // (invisible y desactivado) para que la barra no se mueva al aparecer.
+          <Button
+            variant="ghost"
+            size="icon"
+            disabled
+            tabIndex={-1}
+            aria-hidden="true"
+            className="invisible"
+          >
+            <RotateCcwClock className="size-4" />
+          </Button>
+        )}
+
+        {/* Separador visual entre las acciones y el estado de guardado */}
+        <div
+          className="mx-1 h-5 w-px bg-current opacity-20"
+          aria-hidden="true"
+        />
+
+        {/* Estado de guardado: todos los estados ocupan la misma celda de la grilla y
+            solo el activo es visible, así el ancho siempre es el del texto más largo.
+            En móvil solo se ve el ícono; el texto sigue disponible para lectores de pantalla. */}
+        <div
+          role="status"
+          className="grid items-center whitespace-nowrap px-2 text-sm opacity-70"
+        >
+          {SAVE_STATUSES.map((saveStatus) => {
+            const { Icon, label } = SAVE_STATUS_DISPLAY[saveStatus];
+            const isActive = saveStatus === status;
+
+            return (
+              <div
+                key={saveStatus}
+                className={`col-start-1 row-start-1 flex items-center gap-2 mx-auto ${isActive ? "" : "invisible"}`}
+              >
+                <Icon className="size-4" />
+                <span className="sr-only sm:not-sr-only">{label}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }

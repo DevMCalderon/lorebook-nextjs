@@ -7,13 +7,15 @@ type Props = {
   label?: string;
 };
 
-export function BackLink({ href = "/", label = "Go back" }: Props) {
+export function BackLink({ href = "/", label = "" }: Props) {
   return (
     <Button
       variant="ghost"
-      size="default"
+      size="icon"
+      title="Go back"
+      aria-label="go back"
       nativeButton={false}
-      className="text-base"
+      className="text-sm md:text-base"
       render={
         <Link href={href}>
           <ArrowLeft className="size-4" />

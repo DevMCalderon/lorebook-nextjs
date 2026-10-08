@@ -64,8 +64,8 @@
 /* ---------- Editor side padding ----------
    BlockNote adds 54px of horizontal padding to .bn-editor, which is the room
    its side menu (the + and drag handle) needs on desktop. On small screens we
-   remove it so the text can use the full width, and bring it back from the
-   md breakpoint (768px) up. */
+   shrink it to 10px so the text can use almost the full width, and bring the
+   54px back from the sm breakpoint (640px) up. */
 
 [data-entity-editor] .bn-editor {
   padding-inline: 10px;
@@ -166,4 +166,62 @@
 }
 [data-entity-editor] [data-prev-level="5"] {
   --prev-level: 1.05em;
+}
+
+/* ---------- Visible heading markers (#, ##, ...) ----------
+   When you type "# " BlockNote turns the block into a heading and removes the
+   typed characters. These ::before rules draw that many # symbols in front of
+   every heading instead, based on its level.
+   They are purely visual: they are not part of the text, so they are never
+   saved, copied, searched, or shown in the outline. On an empty heading they
+   also take the place of BlockNote's own placeholder text.
+   Level 1 is BlockNote's default level, so it may not carry a data-level
+   attribute (same case as in the heading colors section). */
+
+[data-entity-editor] [data-content-type="heading"] .bn-inline-content::before {
+  margin-inline-end: 0.4em;
+  font-size: 0.7em;
+  font-weight: 400;
+  opacity: 0.45;
+}
+
+[data-entity-editor]
+  [data-content-type="heading"]:not([data-level])
+  .bn-inline-content::before,
+[data-entity-editor]
+  [data-content-type="heading"][data-level="1"]
+  .bn-inline-content::before {
+  content: "#";
+}
+
+[data-entity-editor]
+  [data-content-type="heading"][data-level="2"]
+  .bn-inline-content::before {
+  content: "##";
+}
+
+[data-entity-editor]
+  [data-content-type="heading"][data-level="3"]
+  .bn-inline-content::before {
+  content: "###";
+}
+
+[data-entity-editor]
+  [data-content-type="heading"][data-level="4"]
+  .bn-inline-content::before {
+  content: "####";
+}
+
+[data-entity-editor]
+  [data-content-type="heading"][data-level="5"]
+  .bn-inline-content::before {
+  content: "#####";
+}
+
+/* BlockNote also supports level 6; no color rule exists for it above, so it
+   just uses the normal editor text color. */
+[data-entity-editor]
+  [data-content-type="heading"][data-level="6"]
+  .bn-inline-content::before {
+  content: "######";
 }

@@ -3,12 +3,23 @@ import { getEntities } from "@/app/entities/actions/entity-actions";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FileUser, FilePlusCorner } from "lucide-react";
+import { BookOpenText } from "lucide-react";
 
 export default async function Home() {
   const entities = await getEntities();
 
   return (
     <>
+      <div className="mx-auto text-center py-2" aria-label="Home link">
+        <Link href="/">
+          <span className="flex items-center justify-center gap-2 text-4xl font-extrabold">
+            <BookOpenText className="size-12" />
+            Lorebook
+          </span>
+          <span>The app for world-building writers</span>
+        </Link>
+      </div>
+
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold flex items-center gap-2">
           <FileUser /> Entities
