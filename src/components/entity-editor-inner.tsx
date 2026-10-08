@@ -6,6 +6,7 @@ import { BlockNoteView } from "@blocknote/mantine";
 import type { Block } from "@blocknote/core";
 import "@blocknote/core/fonts/inter.css";
 import "@blocknote/mantine/style.css";
+import "./entity-editor.css";
 import { useRouter } from "next/navigation";
 import {
   createEntity,
@@ -42,6 +43,10 @@ export function EntityEditorInner({
     "idle",
   );
 
+  // Estado con el id, solo para dibujar en pantalla (por ejemplo, mostrar el botón de historial).
+  // Empieza con el id que llega por props (undefined si la ficha es nueva).
+  const [savedEntityId, setSavedEntityId] = useState(entityId);
+
   // Guardamos el id en una "caja" que no se resetea entre renders,
   // porque puede cambiar (de "sin id" a "con id") sin que React vuelva a montar el componente.
   const currentIdRef = useRef(entityId);
@@ -63,6 +68,7 @@ export function EntityEditorInner({
     } else {
       const newId = await createEntity(currentName, content);
       currentIdRef.current = newId;
+      setSavedEntityId(newId); // <- hace que aparezca el botón de historial
       router.replace(`/entities/${newId}`);
     }
 
@@ -96,17 +102,19 @@ export function EntityEditorInner({
       <div className="flex justify-center items-center mb-4 gap-4">
         <BackLink />
 
-        <Button
-          variant="ghost"
-          size="default"
-          nativeButton={false}
-          className="text-base"
-          render={
-            <Link href={`/entities/${entityId}/history`}>
-              <RotateCcwClock className="size-4" /> Version history
-            </Link>
-          }
-        ></Button>
+        {savedEntityId && (
+          <Button
+            variant="ghost"
+            size="default"
+            nativeButton={false}
+            className="text-base"
+            render={
+              <Link href={`/entities/${savedEntityId}/history`}>
+                <RotateCcwClock className="size-4" /> Version history
+              </Link>
+            }
+          ></Button>
+        )}
 
         <div className="flex gap-2 items-center text-gray-500 whitespace-nowrap px-2.5">
           {status === "idle" && (
@@ -142,7 +150,7 @@ export function EntityEditorInner({
         placeholder="Entity name"
         className="text-center md:text-3xl h-10 font-semibold mb-4 focus-visible:border-none focus-visible:ring-1 "
       />
-      <BlockNoteView editor={editor} />
+      <BlockNoteView editor={editor} data-entity-editor />
     </div>
   );
 }

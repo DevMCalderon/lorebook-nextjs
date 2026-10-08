@@ -1,0 +1,130 @@
+/* ---------- Text color, heading colors and highlight, per color scheme ----------
+   BlockNote picks a light or dark scheme from the system preference, so we set
+   the variables for both. The :is() part matches the element that carries the
+   data-entity-editor attribute whether BlockNote puts it on .bn-root or on
+   .bn-container, and keeps our rules stronger than BlockNote's defaults. */
+
+:is(.bn-root, .bn-container)[data-entity-editor][data-color-scheme="light"] {
+  --bn-colors-editor-text: #1f2937;
+  --entity-editor-heading-highlight-color: #fde68a;
+
+  --entity-editor-heading-1-color: #c2410c;
+  --entity-editor-heading-2-color: #0e7490;
+  --entity-editor-heading-3-color: #15803d;
+  --entity-editor-heading-4-color: #be185d;
+  --entity-editor-heading-5-color: #6d28d9;
+}
+
+:is(.bn-root, .bn-container)[data-entity-editor][data-color-scheme="dark"] {
+  --bn-colors-editor-text: #e5e7eb;
+  --bn-colors-editor-background: #242736;
+  --entity-editor-heading-highlight-color: rgba(250, 204, 21, 0.3);
+
+  --entity-editor-heading-1-color: #ffd67d;
+  --entity-editor-heading-2-color: #9dffff;
+  --entity-editor-heading-3-color: #b8f5a0;
+  --entity-editor-heading-4-color: #f5a3d9;
+  --entity-editor-heading-5-color: #c4b5fd;
+}
+
+/* ---------- Default text size ----------
+   Headings below are sized in em, so they scale together with this value. */
+
+[data-entity-editor] {
+  --entity-editor-font-size: 16px;
+}
+
+[data-entity-editor] .bn-editor {
+  font-size: var(--entity-editor-font-size);
+}
+
+/* ---------- Heading colors and weights ----------
+   One rule per level, so each color and weight can be tuned on its own.
+   Level 1 is BlockNote's default level, so its blocks may not carry a
+   data-level attribute at all. The first selector covers that case and the
+   second covers an explicit data-level="1". */
+
+[data-entity-editor]
+  [data-content-type="heading"]:not([data-level])
+  .bn-inline-content,
+[data-entity-editor]
+  [data-content-type="heading"][data-level="1"]
+  .bn-inline-content {
+  color: var(--entity-editor-heading-1-color);
+  font-weight: 700;
+}
+
+/* Heading 2 (##). The width, padding and radius are leftovers from the
+   marker-style highlight; to bring the highlight back, uncomment the
+   background-color line (a fit-content width keeps it hugging the text). */
+[data-entity-editor]
+  [data-content-type="heading"][data-level="2"]
+  .bn-inline-content {
+  width: fit-content;
+  padding-inline: 0.5em;
+  color: var(--entity-editor-heading-2-color);
+  font-weight: 700;
+}
+
+[data-entity-editor]
+  [data-content-type="heading"][data-level="3"]
+  .bn-inline-content {
+  color: var(--entity-editor-heading-3-color);
+  padding-inline: 1em;
+  font-weight: 700;
+}
+
+[data-entity-editor]
+  [data-content-type="heading"][data-level="4"]
+  .bn-inline-content {
+  color: var(--entity-editor-heading-4-color);
+  padding-inline: 1.5em;
+  font-weight: 700;
+}
+
+[data-entity-editor]
+  [data-content-type="heading"][data-level="5"]
+  .bn-inline-content {
+  color: var(--entity-editor-heading-5-color);
+  padding-inline: 2em;
+  font-weight: 700;
+}
+
+/* ---------- Heading sizes ----------
+   BlockNote sizes each heading from the --level variable (and --prev-level for
+   the animation when a block changes level), so we override both. */
+
+[data-entity-editor] [data-content-type="heading"]:not([data-level]),
+[data-entity-editor] [data-content-type="heading"][data-level="1"] {
+  --level: 1.5em;
+}
+
+[data-entity-editor] [data-content-type="heading"][data-level="2"] {
+  --level: 1.3em;
+}
+[data-entity-editor] [data-content-type="heading"][data-level="3"] {
+  --level: 1.2em;
+}
+[data-entity-editor] [data-content-type="heading"][data-level="4"] {
+  --level: 1.1em;
+}
+[data-entity-editor] [data-content-type="heading"][data-level="5"] {
+  --level: 1.05em;
+}
+
+[data-entity-editor] [data-prev-level="1"] {
+  --prev-level: 1.5em;
+}
+
+[data-entity-editor] [data-prev-level="2"] {
+  --prev-level: 1.3em;
+}
+[data-entity-editor] [data-prev-level="3"] {
+  --prev-level: 1.2em;
+}
+[data-entity-editor] [data-prev-level="4"] {
+  --prev-level: 1.1em;
+}
+[data-entity-editor] [data-prev-level="5"] {
+  --prev-level: 1.05em;
+}
