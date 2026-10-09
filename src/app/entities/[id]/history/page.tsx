@@ -4,6 +4,7 @@ import {
   restoreVersion,
 } from "@/app/entities/actions/version-actions";
 import { BackLink } from "@/components/back-link";
+import Container from "@/components/container";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ArchiveRestore } from "lucide-react";
@@ -28,8 +29,8 @@ export default async function HistoryPage({
   }
 
   return (
-    <div>
-      <BackLink href={`/entities/${id}`} label="Go back" />
+    <Container className="max-w-3xl!">
+      <BackLink href={`/entities/${id}`} />
       <h1 className="text-2xl font-bold my-4">
         Version history - {entity && entity.name ? entity.name : ""}
       </h1>
@@ -61,6 +62,6 @@ export default async function HistoryPage({
           </li>
         ))}
       </ul>
-    </div>
+    </Container>
   );
 }

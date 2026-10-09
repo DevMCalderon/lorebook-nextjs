@@ -4,12 +4,13 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FileUser, FilePlusCorner } from "lucide-react";
 import { BookOpenText } from "lucide-react";
+import Container from "@/components/container";
 
 export default async function Home() {
   const entities = await getEntities();
 
   return (
-    <>
+    <Container className="max-w-3xl!">
       <div className="mx-auto text-center py-2" aria-label="Home link">
         <Link href="/">
           <span className="flex items-center justify-center gap-2 text-4xl font-extrabold">
@@ -58,6 +59,6 @@ export default async function Home() {
           </li>
         ))}
       </ul>
-    </>
+    </Container>
   );
 }

@@ -1,5 +1,4 @@
 "use client";
-
 import { useCallback, useRef, useState } from "react";
 import { useCreateBlockNote, useEditorChange } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/mantine";
@@ -18,6 +17,7 @@ import { EntityMinimap } from "@/components/entity-minimap";
 import Link from "next/link";
 import { Button } from "./ui/button";
 import {
+  BookOpenText,
   LoaderCircle,
   MessageCircleMore,
   Redo2,
@@ -27,6 +27,7 @@ import {
   Undo2,
   type LucideIcon,
 } from "lucide-react";
+import Container from "./container";
 
 type Props = {
   entityId?: string;
@@ -138,9 +139,16 @@ export function EntityEditorInner({
     <div className="flex flex-col gap-1" data-entity-palette>
       {/* Barra superior: se queda pegada arriba mientras haces scroll. Al ser "sticky"
           ocupa su propio espacio, así que no tapa el título de la ficha. */}
-      <div className="sticky top-0 z-30 flex flex-col w-full items-center gap-1 self-center border border-[color:var(--entity-minimap-border)] bg-[color:var(--entity-minimap-background)] px-2 py-1 text-[color:var(--entity-minimap-title-color)] shadow-lg backdrop-blur gap-1">
-        <div className="w-full flex justify-between items-center gap-2">
-          <div className="flex gap-2">
+      <div
+        className="sticky top-0 z-30 flex flex-col w-full items-center self-center border border-[color:var(--entity-minimap-border)] 
+        bg-[color:var(--entity-minimap-background)] px-2 py-1 text-[color:var(--entity-minimap-title-color)] shadow-lg backdrop-blur gap-1"
+      >
+        <div className="w-full flex flex-row justify-between items-center">
+          <div className="flex gap-1.5" aria-label="Home link">
+            <Link href="/">
+              <BookOpenText className="size-9" />
+            </Link>
+
             <BackLink />
 
             <Input
@@ -205,7 +213,7 @@ export function EntityEditorInner({
           )}
         </div>
 
-        <div className="w-full flex items-center gap-1">
+        <div className="w-full flex items-center gap-1.5">
           <Button
             variant="ghost"
             size="icon"
@@ -235,11 +243,14 @@ export function EntityEditorInner({
         </div>
       </div>
 
-      <BlockNoteView
-        editor={editor}
-        data-entity-editor
-        className="max-w-3xl mx-auto"
-      />
+      <Container className="max-w-4xl!">
+        <BlockNoteView
+          editor={editor}
+          data-entity-editor
+          className="w-full text-left"
+        />
+      </Container>
+
       <EntityMinimap editor={editor} />
     </div>
   );
