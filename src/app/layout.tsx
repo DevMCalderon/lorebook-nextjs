@@ -13,7 +13,10 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Lorebook",
+  title: {
+    default: "Lorebook",
+    template: "%s - Lorebook",
+  },
   description: "Manage your character, nation, and world-building entities.",
 };
 

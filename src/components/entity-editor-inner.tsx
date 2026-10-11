@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useCreateBlockNote, useEditorChange } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/mantine";
 import type { Block } from "@blocknote/core";
@@ -121,6 +121,14 @@ export function EntityEditorInner({
     nameRef.current = value; // actualiza lo que se GUARDA (al instante, sin esperar)
     scheduleSave();
   }
+
+  // Mantiene el título de la pestaña del navegador sincronizado mientras se
+  // edita el nombre, sin esperar a recargar la página. Si todavía no hay
+  // nombre (ficha nueva sin título), se deja el título que puso el servidor.
+  useEffect(() => {
+    if (!name) return;
+    document.title = `${name} - Lorebook`;
+  }, [name]);
 
   // Después de deshacer/rehacer devolvemos el foco al editor para seguir escribiendo.
   function handleUndo() {

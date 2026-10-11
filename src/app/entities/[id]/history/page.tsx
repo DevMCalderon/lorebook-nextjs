@@ -9,6 +9,18 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ArchiveRestore } from "lucide-react";
 import { notFound, redirect } from "next/navigation";
+import type { Metadata } from "next";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const { id } = await params;
+  const entity = await getEntity(id);
+
+  return { title: `History - ${entity?.name || "Entity"}` };
+}
 
 export default async function HistoryPage({
   params,
