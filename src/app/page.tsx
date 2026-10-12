@@ -43,7 +43,7 @@ export default async function Home() {
           {entities.map((entity) => (
             <li key={entity.id}>
               <Link href={`/entities/${entity.id}`}>
-                <Card className="p-4 hover:bg-gray-50 transition-colors text-xl">
+                <Card className="p-4 hover:bg-foreground hover:text-background transition-colors text-xl">
                   <div className="flex gap-2 items-center">
                     <span className="font-medium">{entity.name}</span>
                     <span className="text-base text-gray-400">

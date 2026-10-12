@@ -13,12 +13,13 @@ export function ThemeToggle() {
       size="icon"
       onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
       aria-label="Toggle theme"
-      className="h-8 w-8"
+      title="Toggle theme"
+      className="h-8 w-8 hover:bg-foreground/10! text-foreground"
     >
       {theme === "dark" ? (
-        <Sun className="h-4 w-4" />
+        <Sun className="size-4" />
       ) : (
-        <Moon className="h-4 w-4" />
+        <Moon className="size-4" />
       )}
     </Button>
   );

@@ -5,13 +5,13 @@ import { ThemeToggle } from "@/components/theme-toggle";
 export function Navbar() {
   return (
     <nav className="w-full border-b border-border bg-background">
-      <div className="mx-auto flex h-14 w-[95%] md:w-11/12 max-w-6xl items-center justify-between">
+      <div className="mx-auto flex h-10 w-[95%] md:w-11/12 max-w-6xl items-center justify-between">
         <Link
           href="/"
           className="flex items-center gap-2 text-lg font-bold"
           aria-label="Go to home"
         >
-          <BookOpenText className="size-6" />
+          <BookOpenText className="size-8" />
           Lorebook
         </Link>
         <ThemeToggle />
