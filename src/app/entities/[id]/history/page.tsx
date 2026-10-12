@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { ArchiveRestore } from "lucide-react";
 import { notFound, redirect } from "next/navigation";
 import type { Metadata } from "next";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 export async function generateMetadata({
   params,
@@ -42,6 +43,9 @@ export default async function HistoryPage({
 
   return (
     <Container className="max-w-3xl!">
+      <div className="flex justify-end">
+        <ThemeToggle />
+      </div>
       <BackLink href={`/entities/${id}`} />
       <h1 className="text-2xl font-bold my-4">
         Version history - {entity && entity.name ? entity.name : ""}

@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { FileUser, FilePlusCorner } from "lucide-react";
 import { BookOpenText } from "lucide-react";
 import Container from "@/components/container";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 export default async function Home() {
   const entities = await getEntities();
@@ -19,22 +20,28 @@ export default async function Home() {
           </span>
           <span>The app for world-building writers</span>
         </Link>
+        <div className="mt-4 flex justify-center">
+          <ThemeToggle />
+        </div>
       </div>
 
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-2xl font-bold flex items-center gap-2">
           <FileUser /> Entities
         </h1>
-        <Button
-          nativeButton={false}
-          className="text-base"
-          render={
-            <Link href="/entities/new">
-              <FilePlusCorner className="size-4" />
-              Add new
-            </Link>
-          }
-        />
+        <div className="flex items-center gap-2">
+          <ThemeToggle />
+          <Button
+            nativeButton={false}
+            className="text-base"
+            render={
+              <Link href="/entities/new">
+                <FilePlusCorner className="size-4" />
+                Add new
+              </Link>
+            }
+          />
+        </div>
       </div>
 
       {entities.length === 0 && (
