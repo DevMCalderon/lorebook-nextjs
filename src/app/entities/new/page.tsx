@@ -1,6 +1,6 @@
 import { EntityEditor } from "@/components/entity-editor";
 import type { Metadata } from "next";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { Navbar } from "@/components/navbar";
 
 export const metadata: Metadata = {
   title: "New entity",
@@ -9,9 +9,7 @@ export const metadata: Metadata = {
 export default function NewEntityPage() {
   return (
     <>
-      <div className="flex justify-end p-4">
-        <ThemeToggle />
-      </div>
+      <Navbar />
       <EntityEditor />
     </>
   );
