@@ -1,4 +1,38 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Lorebook — app para escritores de world-building
+Una aplicación de fichas (estilo wiki/lorebook) para documentar personajes, naciones, objetos y lugares de un mundo ficticio. Editor de texto enriquecido con autoguardado e historial de versiones.
+
+## Stack
+- Next.js 16.3.1 (App Router) + React 19.2.8 + TypeScript + Tailwind v4
+- Prisma 7 + PostgreSQL (usando el driver adapter @prisma/adapter-pg, no el engine clásico)
+- BlockNote (@blocknote/core|react|mantine) como editor de bloques tipo Notion
+- shadcn/ui sobre Base UI (@base-ui/react) + next-themes para modo claro/oscuro
+
+## Estructura (src/app)
+Ruta	Qué hace
+
+/	Lista de fichas (solo id, name, type, updatedAt), ordenadas por última modificación, con botón "Add new"
+
+/entities/new	Editor para crear una ficha (sin id todavía)
+
+/entities/[id]	Editor de una ficha existente, con título editable y metadata dinámica (generateMetadata)
+
+/entities/[id]/history	Lista de snapshots y botón Restore
+
+## Lógica clave
+- Server Actions (entity-actions.ts, version-actions.ts) con "use server": getEntities, getEntity, createEntity, updateEntity, maybeSnapshot, restoreVersion, getEntityVersions. Se usa revalidatePath("/") para refrescar la lista.
+- Autoguardado con debounce de 1.5 s en entity-editor-inner.tsx: cada cambio en el editor (incluido undo/redo) programa el guardado; hay4 estados de guardado renderizados en una grid superpuesta (idle/unsaved/saving/saved) para que la barra no "salte" de ancho.
+- Snapshots automáticos cada 5 minutos (VERSION_INTERVAL_MS): antes de sobrescribir una ficha, maybeSnapshot guarda el estado anterior si pasó ese intervalo. Al restaurar, primero guarda una copia del estado actual por si acaso.
+Doble almacenamiento del contenido: content (Json con el árbol completo de bloques de BlockNote) + plainText (texto plano, "post-it" para búsquedas rápidas — aún no se usa en ninguna búsqueda).
+- Minimap/outline (entity-minimap.tsx): recorre el árbol de bloques extrayendo encabezados de nivel 1–3. Panel flotante fijo en la derecha en pantallas 2xl, y botón + Sheet lateral en móvil (con un pequeño truco: cierra el Sheet primero y hace scroll al terminar, porque el scroll está bloqueado mientras está abierto).
+- El editor se carga con dynamic(..., { ssr: false }) porque BlockNote no es SSR-friendly.
+
+## Estado actual / pendientes
+- No hay autenticación — todo es público.
+- No hay búsqueda ni uso de type (siempre "character" al crear, aunque el schema lo dejó como texto libre a propósito para admitir "nation", "object", etc.).
+
+--------------
+
+This is a Next.js project bootstrapped with `create-next-app`.
 
 ## Getting Started
 
@@ -14,23 +48,23 @@ pnpm dev
 bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000 with your browser to see the result.
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+This project uses `next/font` to automatically optimize and load Geist, a new font family for Vercel.
 
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- Next.js Documentation - learn about Next.js features and API.
+- Learn Next.js - an interactive Next.js tutorial.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+You can check out the Next.js GitHub repository - your feedback and contributions are welcome!
 
 ## Deploy on Vercel
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+The easiest way to deploy your Next.js app is to use the Vercel Platform from the creators of Next.js.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Check out our Next.js deployment documentation for more details.
