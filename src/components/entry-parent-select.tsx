@@ -41,7 +41,18 @@ export function EntryParentSelect({
         title="Parent entry"
         aria-label="Parent entry"
       >
-        <SelectValue placeholder="No parent" />
+        <SelectValue placeholder="No parent">
+          {(selectedValue) => {
+            if (selectedValue === ROOT_PARENT_VALUE) {
+              return "No parent";
+            }
+
+            return (
+              candidates.find((candidate) => candidate.id === selectedValue)?.name ??
+              "Untitled"
+            );
+          }}
+        </SelectValue>
       </SelectTrigger>
       <SelectContent align="start" alignItemWithTrigger={false}>
         <SelectItem value={ROOT_PARENT_VALUE}>No parent</SelectItem>
