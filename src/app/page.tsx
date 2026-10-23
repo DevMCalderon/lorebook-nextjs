@@ -4,12 +4,10 @@ import { Button } from "@/components/ui/button";
 import { FileUser, FilePlusCorner } from "lucide-react";
 import Container from "@/components/container";
 import { Navbar } from "@/components/navbar";
-import { EntryTree } from "@/components/entry-tree";
-import { buildEntryTree } from "@/lib/entry-tree";
+import { EntryList } from "@/components/entry-list";
 
 export default async function Home() {
   const entries = await getEntries();
-  const tree = buildEntryTree(entries);
 
   return (
     <>
@@ -37,7 +35,7 @@ export default async function Home() {
           </p>
         )}
 
-        {tree.length > 0 && <EntryTree nodes={tree} />}
+        {entries.length > 0 && <EntryList entries={entries} />}
       </Container>
     </>
   );
