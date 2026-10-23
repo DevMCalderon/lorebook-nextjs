@@ -10,6 +10,15 @@ export type EntryTreeNode = EntryListItem & {
   children: EntryTreeNode[];
 };
 
+function compareByUpdatedAt(a: EntryListItem, b: EntryListItem) {
+  const byDate = b.updatedAt.getTime() - a.updatedAt.getTime();
+
+  // Si las fechas coinciden, ordenar alfabéticamente.
+  return byDate !== 0
+    ? byDate
+    : a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+}
+
 function compareByName(a: EntryListItem, b: EntryListItem) {
   return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 }
@@ -28,7 +37,8 @@ export function buildEntryTree(entries: EntryListItem[]): EntryTreeNode[] {
 
   function nest(parentId: string | null): EntryTreeNode[] {
     const siblings = childrenByParent.get(parentId) ?? [];
-    return siblings.sort(compareByName).map((entry) => ({
+
+    return siblings.sort(compareByUpdatedAt).map((entry) => ({
       ...entry,
       children: nest(entry.id),
     }));
@@ -45,6 +55,7 @@ export function getDescendantIds(
 
   for (const entry of entries) {
     if (!entry.parentId) continue;
+
     const siblings = childrenByParent.get(entry.parentId) ?? [];
     siblings.push(entry.id);
     childrenByParent.set(entry.parentId, siblings);
@@ -56,6 +67,7 @@ export function getDescendantIds(
   while (stack.length > 0) {
     const id = stack.pop();
     if (!id || descendants.has(id)) continue;
+
     descendants.add(id);
     stack.push(...(childrenByParent.get(id) ?? []));
   }

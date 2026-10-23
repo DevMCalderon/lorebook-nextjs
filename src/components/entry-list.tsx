@@ -74,12 +74,12 @@ export function EntryList({ entries }: Props) {
         path: getAncestorNames(entry, entriesById),
       }))
       .sort((a, b) => {
-        const byPath = a.path
-          .join(BREADCRUMB_SEPARATOR)
-          .localeCompare(b.path.join(BREADCRUMB_SEPARATOR), undefined, {
-            sensitivity: "base",
-          });
-        return byPath !== 0 ? byPath : compareByName(a.entry, b.entry);
+        const byDate =
+          b.entry.updatedAt.getTime() - a.entry.updatedAt.getTime();
+      
+        return byDate !== 0
+          ? byDate
+          : compareByName(a.entry, b.entry);
       });
   }, [entries, term]);
 
