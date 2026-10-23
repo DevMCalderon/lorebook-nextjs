@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { ArrowBigLeftDash } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { X } from "lucide-react";
 
 type Props = {
   href?: string;
@@ -20,7 +20,7 @@ export function BackLink({ href = "/", label = "", className }: Props) {
       className={cn("text-sm md:text-base", className)}
       render={
         <Link href={href}>
-          <ArrowBigLeftDash className="size-6" />
+          <X className="size-6"/>
           {label}
         </Link>
       }

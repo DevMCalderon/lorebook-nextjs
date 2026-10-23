@@ -39,7 +39,7 @@ model EntryVersion {
   createdAt DateTime @default(now())
 
   entryId String
-  entry   Entry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  entry   Entry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
 
   @@index([entryId])
 }

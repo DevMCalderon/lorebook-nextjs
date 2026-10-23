@@ -23,6 +23,7 @@ import { BackLink } from "@/components/back-link";
 import { EntryMinimap } from "@/components/entry-minimap";
 import { Button } from "./ui/button";
 import {
+  EllipsisVertical,
   LoaderCircle,
   MessageCircleMore,
   Redo2,
@@ -180,39 +181,24 @@ export function EntryEditorInner({
       {/* Barra superior: se queda pegada arriba mientras haces scroll. Al ser "sticky"
           ocupa su propio espacio, así que no tapa el título de la ficha. */}
       <div className="sticky top-0 z-30 flex flex-col w-full items-center self-center border-t border-[color:var(--entry-minimap-border)] px-2 py-1 text-[color:var(--entry-minimap-title-color)] shadow-lg backdrop-blur gap-1 bg-background/70 overflow-scroll lg:overflow-hidden">
-        <div className="w-full flex flex-row justify-between items-center w-[95%] md:w-11/12 max-w-6xl">
+        <div className="w-full flex flex-row justify-between items-center max-w-6xl">
           <div className="flex gap-1.5" aria-label="Home link">
+            {/* backlink */}
             <BackLink className={TOOLBAR_BUTTON_HOVER_CLASS} />
 
+            {/* entry name input */}
             <Input
               type="text"
               value={name}
               onChange={handleNameChange}
               placeholder="Untitled"
               title="Document title"
-              className="text-xl! font-semibold focus-visible:border-none focus-visible:ring-1 border-[0.5] border-transparent hover:border hover:border-border text-ellipsis w-80 md:w-80 overflow-scroll text-foreground/70 placeholder:text-foreground/40 bg-input/30"
+              className="text-lg! md:text-xl! font-semibold focus-visible:border-none focus-visible:ring-1 border-[0.5] border-transparent hover:border hover:border-border text-ellipsis w-30 max-w-full min-w-0 md:w-auto md:max-w-96 md:field-sizing-content text-foreground/70 placeholder:text-foreground/40 bg-input/20!"
             />
 
             <MenuSeparator />
 
-            <div className="flex min-w-0 flex-col">
-              <EntryParentSelect
-                value={parentId}
-                candidates={parentCandidates}
-                onChange={(next) => {
-                  void handleParentChange(next);
-                }}
-                className="max-w-48 bg-input/30 text-foreground/70"
-              />
-              {parentError ? (
-                <span className="max-w-48 truncate text-xs text-destructive" role="alert" title={parentError}>
-                  {parentError}
-                </span>
-              ) : null}
-            </div>
-
-            <MenuSeparator />
-
+            {/* Undo button */}
             <Button
               variant="ghost"
               size="icon"
@@ -223,6 +209,8 @@ export function EntryEditorInner({
             >
               <Undo2 className="size-4" />
             </Button>
+
+            {/* Redo button */}
             <Button
               variant="ghost"
               size="icon"
@@ -237,13 +225,16 @@ export function EntryEditorInner({
             <MenuSeparator />
           </div>
 
-          <div className="flex gap-1.5">
+          <div className="flex items-center gap-1.5">
+            {/* Display more options */}
+            <EllipsisVertical className="size-4 mx-1.5" />
+
             {/* Estado de guardado: todos los estados ocupan la misma celda de la grilla y
             solo el activo es visible, así el ancho siempre es el del texto más largo.
             En móvil solo se ve el ícono; el texto sigue disponible para lectores de pantalla. */}
             <div
               role="status"
-              className="grid items-center whitespace-nowrap text-sm opacity-70 w-full"
+              className="grid items-center whitespace-nowrap text-sm opacity-70 mx-1.5"
             >
               {SAVE_STATUSES.map((saveStatus) => {
                 const { Icon, label } = SAVE_STATUS_DISPLAY[saveStatus];
@@ -261,6 +252,7 @@ export function EntryEditorInner({
               })}
             </div>
 
+            {/* history versions */}
             {savedEntryId ? (
               <Button
                 variant="ghost"
@@ -289,6 +281,29 @@ export function EntryEditorInner({
                 <RotateCcwClock className="size-4" />
               </Button>
             )}
+
+            <MenuSeparator />
+
+            {/* Select parent entry */}
+            <div className="flex flex-col">
+              <EntryParentSelect
+                value={parentId}
+                candidates={parentCandidates}
+                onChange={(next) => {
+                  void handleParentChange(next);
+                }}
+                className="max-w-48 bg-input/30 text-foreground/70"
+              />
+              {parentError ? (
+                <span
+                  className="max-w-48 truncate text-xs text-destructive"
+                  role="alert"
+                  title={parentError}
+                >
+                  {parentError}
+                </span>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>
