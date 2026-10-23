@@ -1,0 +1,80 @@
+export type EntryListItem = {
+  id: string;
+  name: string;
+  type: string;
+  parentId: string | null;
+  updatedAt: Date;
+};
+
+export type EntryTreeNode = EntryListItem & {
+  children: EntryTreeNode[];
+};
+
+function compareByName(a: EntryListItem, b: EntryListItem) {
+  return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+}
+
+export function buildEntryTree(entries: EntryListItem[]): EntryTreeNode[] {
+  const ids = new Set(entries.map((entry) => entry.id));
+  const childrenByParent = new Map<string | null, EntryListItem[]>();
+
+  for (const entry of entries) {
+    const parentKey =
+      entry.parentId && ids.has(entry.parentId) ? entry.parentId : null;
+    const siblings = childrenByParent.get(parentKey) ?? [];
+    siblings.push(entry);
+    childrenByParent.set(parentKey, siblings);
+  }
+
+  function nest(parentId: string | null): EntryTreeNode[] {
+    const siblings = childrenByParent.get(parentId) ?? [];
+    return siblings.sort(compareByName).map((entry) => ({
+      ...entry,
+      children: nest(entry.id),
+    }));
+  }
+
+  return nest(null);
+}
+
+export function getDescendantIds(
+  entries: EntryListItem[],
+  rootId: string,
+): Set<string> {
+  const childrenByParent = new Map<string, string[]>();
+
+  for (const entry of entries) {
+    if (!entry.parentId) continue;
+    const siblings = childrenByParent.get(entry.parentId) ?? [];
+    siblings.push(entry.id);
+    childrenByParent.set(entry.parentId, siblings);
+  }
+
+  const descendants = new Set<string>();
+  const stack = [...(childrenByParent.get(rootId) ?? [])];
+
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (!id || descendants.has(id)) continue;
+    descendants.add(id);
+    stack.push(...(childrenByParent.get(id) ?? []));
+  }
+
+  return descendants;
+}
+
+export function getParentCandidates(
+  entries: EntryListItem[],
+  entryId?: string,
+): EntryListItem[] {
+  if (!entryId) {
+    return [...entries].sort(compareByName);
+  }
+
+  const forbidden = getDescendantIds(entries, entryId);
+  forbidden.add(entryId);
+
+  return entries
+    .filter((entry) => !forbidden.has(entry.id))
+    .sort(compareByName);
+}

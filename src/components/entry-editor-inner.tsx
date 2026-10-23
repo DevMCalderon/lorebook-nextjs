@@ -8,19 +8,19 @@ import "@blocknote/mantine/style.css";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
-import "./entity-editor.css";
+import "./entry-editor.css";
 import {
-  createEntity,
-  setEntityParent,
-  updateEntity,
-} from "@/app/entities/actions/entity-actions";
+  createEntry,
+  setEntryParent,
+  updateEntry,
+} from "@/app/entries/actions/entry-actions";
 import { Input } from "@/components/ui/input";
 import {
-  EntityParentSelect,
+  EntryParentSelect,
   type ParentCandidate,
-} from "@/components/entity-parent-select";
+} from "@/components/entry-parent-select";
 import { BackLink } from "@/components/back-link";
-import { EntityMinimap } from "@/components/entity-minimap";
+import { EntryMinimap } from "@/components/entry-minimap";
 import { Button } from "./ui/button";
 import {
   LoaderCircle,
@@ -36,7 +36,7 @@ import Container from "./container";
 import MenuSeparator from "./menu-separator";
 
 type Props = {
-  entityId?: string;
+  entryId?: string;
   initialName?: string;
   initialContent?: Block[];
   initialParentId?: string | null;
@@ -65,8 +65,8 @@ const SAVE_STATUSES = Object.keys(SAVE_STATUS_DISPLAY) as SaveStatus[];
 // they stay readable in both the light and the dark scheme.
 const TOOLBAR_BUTTON_HOVER_CLASS = "hover:bg-foreground/10! text-foreground";
 
-export function EntityEditorInner({
-  entityId,
+export function EntryEditorInner({
+  entryId,
   initialName,
   initialContent,
   initialParentId = null,
@@ -80,11 +80,11 @@ export function EntityEditorInner({
 
   // Estado con el id, solo para dibujar en pantalla (por ejemplo, mostrar el botón de historial).
   // Empieza con el id que llega por props (undefined si la ficha es nueva).
-  const [savedEntityId, setSavedEntityId] = useState(entityId);
+  const [savedEntryId, setSavedEntryId] = useState(entryId);
 
   // Guardamos el id en una "caja" que no se resetea entre renders,
   // porque puede cambiar (de "sin id" a "con id") sin que React vuelva a montar el componente.
-  const currentIdRef = useRef(entityId);
+  const currentIdRef = useRef(entryId);
   const nameRef = useRef(initialName ?? "");
   const parentIdRef = useRef<string | null>(initialParentId);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -100,16 +100,16 @@ export function EntityEditorInner({
     const currentName = nameRef.current; // <- lee siempre el valor más reciente
 
     if (currentIdRef.current) {
-      await updateEntity(currentIdRef.current, currentName, content);
+      await updateEntry(currentIdRef.current, currentName, content);
     } else {
-      const newId = await createEntity(
+      const newId = await createEntry(
         currentName,
         content,
         parentIdRef.current,
       );
       currentIdRef.current = newId;
-      setSavedEntityId(newId); // <- hace que aparezca el botón de historial
-      router.replace(`/entities/${newId}`);
+      setSavedEntryId(newId); // <- hace que aparezca el botón de historial
+      router.replace(`/entries/${newId}`);
     }
 
     setStatus("saved");
@@ -139,7 +139,7 @@ export function EntityEditorInner({
 
     if (!currentIdRef.current) return;
 
-    const result = await setEntityParent(currentIdRef.current, nextParentId);
+    const result = await setEntryParent(currentIdRef.current, nextParentId);
     if (!result.ok) {
       parentIdRef.current = previous;
       setParentId(previous);
@@ -176,10 +176,10 @@ export function EntityEditorInner({
   return (
     // pb-16 deja espacio al final para que el botón flotante del esquema (en pantallas
     // pequeñas) no tape el último texto.
-    <div className="flex flex-col gap-1" data-entity-palette>
+    <div className="flex flex-col gap-1" data-entry-palette>
       {/* Barra superior: se queda pegada arriba mientras haces scroll. Al ser "sticky"
           ocupa su propio espacio, así que no tapa el título de la ficha. */}
-      <div className="sticky top-0 z-30 flex flex-col w-full items-center self-center border-t border-[color:var(--entity-minimap-border)] px-2 py-1 text-[color:var(--entity-minimap-title-color)] shadow-lg backdrop-blur gap-1 bg-background/70 overflow-scroll lg:overflow-hidden">
+      <div className="sticky top-0 z-30 flex flex-col w-full items-center self-center border-t border-[color:var(--entry-minimap-border)] px-2 py-1 text-[color:var(--entry-minimap-title-color)] shadow-lg backdrop-blur gap-1 bg-background/70 overflow-scroll lg:overflow-hidden">
         <div className="w-full flex flex-row justify-between items-center w-[95%] md:w-11/12 max-w-6xl">
           <div className="flex gap-1.5" aria-label="Home link">
             <BackLink className={TOOLBAR_BUTTON_HOVER_CLASS} />
@@ -196,7 +196,7 @@ export function EntityEditorInner({
             <MenuSeparator />
 
             <div className="flex min-w-0 flex-col">
-              <EntityParentSelect
+              <EntryParentSelect
                 value={parentId}
                 candidates={parentCandidates}
                 onChange={(next) => {
@@ -261,7 +261,7 @@ export function EntityEditorInner({
               })}
             </div>
 
-            {savedEntityId ? (
+            {savedEntryId ? (
               <Button
                 variant="ghost"
                 size="icon"
@@ -270,7 +270,7 @@ export function EntityEditorInner({
                 aria-label="Version history"
                 className={TOOLBAR_BUTTON_HOVER_CLASS}
                 render={
-                  <Link href={`/entities/${savedEntityId}/history`}>
+                  <Link href={`/entries/${savedEntryId}/history`}>
                     <RotateCcwClock className="size-6" />
                   </Link>
                 }
@@ -296,12 +296,12 @@ export function EntityEditorInner({
       <Container className="max-w-4xl! mt-0">
         <BlockNoteView
           editor={editor}
-          data-entity-editor
+          data-entry-editor
           className="w-full text-left"
         />
       </Container>
 
-      <EntityMinimap editor={editor} />
+      <EntryMinimap editor={editor} />
     </div>
   );
 }

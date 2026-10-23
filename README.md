@@ -1,5 +1,5 @@
 # Lorebook — app para escritores de world-building
-Una aplicación de fichas (estilo wiki/lorebook) para documentar personajes, naciones, objetos y lugares de un mundo ficticio. Editor de texto enriquecido con autoguardado e historial de versiones.
+Una aplicación de notas (estilo wiki) para documentar lo que tu desees. Editor de texto enriquecido con autoguardado e historial de versiones.
 
 ## Stack
 - Next.js 16.3.1 (App Router) + React 19.2.8 + TypeScript + Tailwind v4
@@ -10,20 +10,20 @@ Una aplicación de fichas (estilo wiki/lorebook) para documentar personajes, nac
 ## Estructura (src/app)
 Ruta	Qué hace
 
-/	Lista de fichas (solo id, name, type, updatedAt), ordenadas por última modificación, con botón "Add new"
+/	Lista de entradas (solo id, name, type, updatedAt), ordenadas por última modificación, con botón "Add new"
 
-/entities/new	Editor para crear una ficha (sin id todavía)
+/entries/new	Editor para crear una entrada (sin id todavía)
 
-/entities/[id]	Editor de una ficha existente, con título editable y metadata dinámica (generateMetadata)
+/entries/[id]	Editor de una entrada existente, con título editable y metadata dinámica (generateMetadata)
 
-/entities/[id]/history	Lista de snapshots y botón Restore
+/entries/[id]/history	Lista de snapshots y botón Restore
 
 ## Lógica clave
-- Server Actions (entity-actions.ts, version-actions.ts) con "use server": getEntities, getEntity, createEntity, updateEntity, maybeSnapshot, restoreVersion, getEntityVersions. Se usa revalidatePath("/") para refrescar la lista.
-- Autoguardado con debounce de 1.5 s en entity-editor-inner.tsx: cada cambio en el editor (incluido undo/redo) programa el guardado; hay4 estados de guardado renderizados en una grid superpuesta (idle/unsaved/saving/saved) para que la barra no "salte" de ancho.
-- Snapshots automáticos cada 5 minutos (VERSION_INTERVAL_MS): antes de sobrescribir una ficha, maybeSnapshot guarda el estado anterior si pasó ese intervalo. Al restaurar, primero guarda una copia del estado actual por si acaso.
+- Server Actions (entry-actions.ts, version-actions.ts) con "use server": getEntries, getEntry, createEntry, updateEntry, maybeSnapshot, restoreVersion, getEntryVersions. Se usa revalidatePath("/") para refrescar la lista.
+- Autoguardado con debounce de 1.5 s en entry-editor-inner.tsx: cada cambio en el editor (incluido undo/redo) programa el guardado; hay4 estados de guardado renderizados en una grid superpuesta (idle/unsaved/saving/saved) para que la barra no "salte" de ancho.
+- Snapshots automáticos cada 5 minutos (VERSION_INTERVAL_MS): antes de sobrescribir una entrada, maybeSnapshot guarda el estado anterior si pasó ese intervalo. Al restaurar, primero guarda una copia del estado actual por si acaso.
 Doble almacenamiento del contenido: content (Json con el árbol completo de bloques de BlockNote) + plainText (texto plano, "post-it" para búsquedas rápidas — aún no se usa en ninguna búsqueda).
-- Minimap/outline (entity-minimap.tsx): recorre el árbol de bloques extrayendo encabezados de nivel 1–3. Panel flotante fijo en la derecha en pantallas 2xl, y botón + Sheet lateral en móvil (con un pequeño truco: cierra el Sheet primero y hace scroll al terminar, porque el scroll está bloqueado mientras está abierto).
+- Minimap/outline (entry-minimap.tsx): recorre el árbol de bloques extrayendo encabezados de nivel 1–3. Panel flotante fijo en la derecha en pantallas 2xl, y botón + Sheet lateral en móvil (con un pequeño truco: cierra el Sheet primero y hace scroll al terminar, porque el scroll está bloqueado mientras está abierto).
 - El editor se carga con dynamic(..., { ssr: false }) porque BlockNote no es SSR-friendly.
 
 ## Estado actual / pendientes

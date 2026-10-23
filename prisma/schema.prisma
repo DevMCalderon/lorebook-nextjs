@@ -12,7 +12,7 @@ datasource db {
   provider = "postgresql"
 }
 
-model Entity {
+model Entry {
   id        String   @id @default(cuid())
   name      String
   type      String // "character", "nation", "object"... texto libre
@@ -23,23 +23,23 @@ model Entity {
   updatedAt DateTime @updatedAt
 
   parentId String?
-  parent   Entity?  @relation("EntityTree", fields: [parentId], references: [id], onDelete: Restrict)
-  children Entity[] @relation("EntityTree")
+  parent   Entry?  @relation("EntryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children Entry[] @relation("EntryTree")
 
-  versions EntityVersion[] // // el "álbum de snapshots" de esta ficha
+  versions EntryVersion[] // // el "álbum de snapshots" de esta ficha
 
   @@index([type])
   @@index([parentId])
 }
 
-model EntityVersion {
+model EntryVersion {
   id        String   @id @default(cuid())
   name      String
   content   Json
   createdAt DateTime @default(now())
 
-  entityId String
-  entity   Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  entryId String
+  entry   Entry @relation(fields: [entryId], references: [id], onDelete: Cascade)
 
-  @@index([entityId])
+  @@index([entryId])
 }

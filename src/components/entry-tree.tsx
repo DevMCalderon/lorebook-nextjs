@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ChevronRight, FilePlusCorner } from "lucide-react";
-import type { EntityTreeNode } from "@/lib/entity-tree";
+import type { EntryTreeNode } from "@/lib/entry-tree";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -13,22 +13,22 @@ import {
 import { cn } from "@/lib/utils";
 
 type Props = {
-  nodes: EntityTreeNode[];
+  nodes: EntryTreeNode[];
   depth?: number;
 };
 
-function EntityRow({
+function EntryRow({
   node,
   depth,
 }: {
-  node: EntityTreeNode;
+  node: EntryTreeNode;
   depth: number;
 }) {
   const hasChildren = node.children.length > 0;
 
   const row = (
     <div className="flex min-w-0 flex-1 items-center gap-1">
-      <Link href={`/entities/${node.id}`} className="min-w-0 flex-1">
+      <Link href={`/entries/${node.id}`} className="min-w-0 flex-1">
         <Card className="p-4 text-xl transition-colors hover:bg-foreground hover:text-background">
           <div className="flex items-center gap-2">
             <span className="truncate font-medium">{node.name}</span>
@@ -46,7 +46,7 @@ function EntityRow({
         title={`Add child of ${node.name}`}
         aria-label={`Add child of ${node.name}`}
         render={
-          <Link href={`/entities/new?parentId=${node.id}`}>
+          <Link href={`/entries/new?parentId=${node.id}`}>
             <FilePlusCorner className="size-4" />
           </Link>
         }
@@ -85,18 +85,18 @@ function EntityRow({
         {row}
       </div>
       <CollapsibleContent>
-        <EntityTree nodes={node.children} depth={depth + 1} />
+        <EntryTree nodes={node.children} depth={depth + 1} />
       </CollapsibleContent>
     </Collapsible>
   );
 }
 
-export function EntityTree({ nodes, depth = 0 }: Props) {
+export function EntryTree({ nodes, depth = 0 }: Props) {
   return (
     <ul className={cn("space-y-2", depth > 0 && "mt-2")}>
       {nodes.map((node) => (
         <li key={node.id}>
-          <EntityRow node={node} depth={depth} />
+          <EntryRow node={node} depth={depth} />
         </li>
       ))}
     </ul>

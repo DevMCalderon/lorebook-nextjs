@@ -1,30 +1,30 @@
-import { EntityEditor } from "@/components/entity-editor";
+import { EntryEditor } from "@/components/entry-editor";
 import type { Metadata } from "next";
 import { Navbar } from "@/components/navbar";
-import { getEntities } from "@/app/entities/actions/entity-actions";
-import { getParentCandidates } from "@/lib/entity-tree";
+import { getEntries } from "@/app/entries/actions/entry-actions";
+import { getParentCandidates } from "@/lib/entry-tree";
 
 export const metadata: Metadata = {
-  title: "New entity",
+  title: "New entry",
 };
 
-export default async function NewEntityPage({
+export default async function NewEntryPage({
   searchParams,
 }: {
   searchParams: Promise<{ parentId?: string }>;
 }) {
   const { parentId } = await searchParams;
-  const entities = await getEntities();
-  const parentCandidates = getParentCandidates(entities);
+  const entries = await getEntries();
+  const parentCandidates = getParentCandidates(entries);
   const initialParentId =
-    parentId && entities.some((entity) => entity.id === parentId)
+    parentId && entries.some((entry) => entry.id === parentId)
       ? parentId
       : null;
 
   return (
     <>
       <Navbar />
-      <EntityEditor
+      <EntryEditor
         initialParentId={initialParentId}
         parentCandidates={parentCandidates}
       />

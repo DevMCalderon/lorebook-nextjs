@@ -1,8 +1,8 @@
-import { getEntity } from "@/app/entities/actions/entity-actions";
+import { getEntry } from "@/app/entries/actions/entry-actions";
 import {
-  getEntityVersions,
+  getEntryVersions,
   restoreVersion,
-} from "@/app/entities/actions/version-actions";
+} from "@/app/entries/actions/version-actions";
 import { BackLink } from "@/components/back-link";
 import Container from "@/components/container";
 import { Button } from "@/components/ui/button";
@@ -18,9 +18,9 @@ export async function generateMetadata({
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await params;
-  const entity = await getEntity(id);
+  const entry = await getEntry(id);
 
-  return { title: `History - ${entity?.name || "Entity"}` };
+  return { title: `History - ${entry?.name || "Entry"}` };
 }
 
 export default async function HistoryPage({
@@ -29,25 +29,25 @@ export default async function HistoryPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const entity = await getEntity(id);
-  if (!entity) notFound();
+  const entry = await getEntry(id);
+  if (!entry) notFound();
 
-  const versions = await getEntityVersions(id);
+  const versions = await getEntryVersions(id);
 
   async function handleRestore(formData: FormData) {
     "use server";
     const versionId = formData.get("versionId") as string;
     await restoreVersion(id, versionId);
-    redirect(`/entities/${id}`);
+    redirect(`/entries/${id}`);
   }
 
   return (
     <>
       <Navbar />
       <Container className="max-w-3xl!">
-        <BackLink href={`/entities/${id}`} />
+        <BackLink href={`/entries/${id}`} />
         <h1 className="text-2xl font-bold my-4">
-          Version history - {entity && entity.name ? entity.name : ""}
+          Version history - {entry && entry.name ? entry.name : ""}
         </h1>
 
         {versions.length === 0 && (

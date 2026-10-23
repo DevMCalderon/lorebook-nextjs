@@ -22,7 +22,7 @@ type Props = {
   className?: string;
 };
 
-export function EntityParentSelect({
+export function EntryParentSelect({
   value,
   candidates,
   onChange,
@@ -38,8 +38,8 @@ export function EntityParentSelect({
     >
       <SelectTrigger
         className={className}
-        title="Parent entity"
-        aria-label="Parent entity"
+        title="Parent entry"
+        aria-label="Parent entry"
       >
         <SelectValue placeholder="No parent" />
       </SelectTrigger>

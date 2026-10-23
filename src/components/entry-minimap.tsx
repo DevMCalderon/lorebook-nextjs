@@ -79,10 +79,10 @@ function HeadingList({ headingItems, onHeadingClick }: HeadingListProps) {
           type="button"
           onClick={() => onHeadingClick(headingItem.blockId)}
           title={headingItem.title}
-          className={`shrink-0 truncate rounded px-1 py-0.5 text-left hover:bg-[var(--entity-minimap-hover-background)] ${getHeadingTextClass(headingItem.level)}`}
+          className={`shrink-0 truncate rounded px-1 py-0.5 text-left hover:bg-[var(--entry-minimap-hover-background)] ${getHeadingTextClass(headingItem.level)}`}
           style={{
             marginLeft: `${(headingItem.level - 1) * INDENT_PER_LEVEL_PX}px`,
-            color: `var(--entity-editor-heading-${headingItem.level}-color)`,
+            color: `var(--entry-editor-heading-${headingItem.level}-color)`,
           }}
         >
           {headingItem.title}
@@ -96,7 +96,7 @@ type Props = {
   editor: BlockNoteEditor;
 };
 
-export function EntityMinimap({ editor }: Props) {
+export function EntryMinimap({ editor }: Props) {
   const [headingItems, setHeadingItems] = useState(() =>
     collectHeadingItems(editor.document),
   );
@@ -141,8 +141,8 @@ export function EntityMinimap({ editor }: Props) {
     <>
       {/* Wide screens: floating panel on the right */}
       <nav
-        aria-label="Entity outline"
-        className="hidden 2xl:flex flex-col fixed top-24 right-3 z-10 w-48 max-h-[calc(100vh-8rem)] overflow-y-auto rounded-md border border-[var(--entity-minimap-border)] bg-[var(--entity-minimap-background)] p-2 backdrop-blur"
+        aria-label="Entry outline"
+        className="hidden 2xl:flex flex-col fixed top-24 right-3 z-10 w-48 max-h-[calc(100vh-8rem)] overflow-y-auto rounded-md border border-[var(--entry-minimap-border)] bg-[var(--entry-minimap-background)] p-2 backdrop-blur"
       >
         <HeadingList
           headingItems={headingItems}
@@ -162,7 +162,7 @@ export function EntityMinimap({ editor }: Props) {
             <Button
               variant="outline"
               size="icon"
-              aria-label="Open entity outline"
+              aria-label="Open entry outline"
               className="fixed bottom-20 right-4 z-20 size-12 rounded-full shadow-lg 2xl:hidden"
             >
               <ListTree size={22} aria-hidden="true" />
@@ -172,16 +172,16 @@ export function EntityMinimap({ editor }: Props) {
 
         <SheetContent
           side="right"
-          className="w-72 border-l border-[color:var(--entity-minimap-border)] bg-[color:var(--entity-minimap-background)] text-[color:var(--entity-minimap-title-color)] backdrop-blur-sm"
+          className="w-72 border-l border-[color:var(--entry-minimap-border)] bg-[color:var(--entry-minimap-background)] text-[color:var(--entry-minimap-title-color)] backdrop-blur-sm"
         >
           <SheetHeader>
-            <SheetTitle className="text-[color:var(--entity-minimap-title-color)]">
+            <SheetTitle className="text-[color:var(--entry-minimap-title-color)]">
               Outline
             </SheetTitle>
           </SheetHeader>
 
           <nav
-            aria-label="Entity outline"
+            aria-label="Entry outline"
             className="flex flex-col overflow-y-auto px-2 pb-4"
           >
             <HeadingList

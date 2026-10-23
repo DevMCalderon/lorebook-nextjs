@@ -18,7 +18,7 @@ export const metadata: Metadata = {
     default: "Lorebook",
     template: "%s - Lorebook",
   },
-  description: "Manage your character, nation, and world-building entities.",
+  description: "Manage your entries.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
