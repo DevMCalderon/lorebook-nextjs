@@ -22,9 +22,14 @@ model Entity {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  parentId String?
+  parent   Entity?  @relation("EntityTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children Entity[] @relation("EntityTree")
+
   versions EntityVersion[] // // el "álbum de snapshots" de esta ficha
 
   @@index([type])
+  @@index([parentId])
 }
 
 model EntityVersion {

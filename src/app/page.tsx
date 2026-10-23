@@ -1,13 +1,15 @@
 import Link from "next/link";
 import { getEntities } from "@/app/entities/actions/entity-actions";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { FileUser, FilePlusCorner } from "lucide-react";
 import Container from "@/components/container";
 import { Navbar } from "@/components/navbar";
+import { EntityTree } from "@/components/entity-tree";
+import { buildEntityTree } from "@/lib/entity-tree";
 
 export default async function Home() {
   const entities = await getEntities();
+  const tree = buildEntityTree(entities);
 
   return (
     <>
@@ -39,22 +41,7 @@ export default async function Home() {
           </p>
         )}
 
-        <ul className="space-y-2">
-          {entities.map((entity) => (
-            <li key={entity.id}>
-              <Link href={`/entities/${entity.id}`}>
-                <Card className="p-4 hover:bg-foreground hover:text-background transition-colors text-xl">
-                  <div className="flex gap-2 items-center">
-                    <span className="font-medium">{entity.name}</span>
-                    <span className="text-base text-gray-400">
-                      ({entity.type})
-                    </span>
-                  </div>
-                </Card>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        {tree.length > 0 && <EntityTree nodes={tree} />}
       </Container>
     </>
   );

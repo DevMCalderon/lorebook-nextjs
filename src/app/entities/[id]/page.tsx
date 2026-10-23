@@ -1,6 +1,10 @@
 import { notFound } from "next/navigation";
-import { getEntity } from "@/app/entities/actions/entity-actions";
+import {
+  getEntities,
+  getEntity,
+} from "@/app/entities/actions/entity-actions";
 import { EntityEditor } from "@/components/entity-editor";
+import { getParentCandidates } from "@/lib/entity-tree";
 import type { Block } from "@blocknote/core";
 import type { Metadata } from "next";
 import { Navbar } from "@/components/navbar";
@@ -22,7 +26,7 @@ export default async function EntityPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const entity = await getEntity(id);
+  const [entity, entities] = await Promise.all([getEntity(id), getEntities()]);
 
   if (!entity) notFound();
 
@@ -33,6 +37,8 @@ export default async function EntityPage({
         entityId={entity.id}
         initialName={entity.name}
         initialContent={entity.content as Block[]}
+        initialParentId={entity.parentId}
+        parentCandidates={getParentCandidates(entities, entity.id)}
       />
     </>
   );

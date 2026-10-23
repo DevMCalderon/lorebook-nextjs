@@ -8,10 +8,17 @@ const EntityEditorInner = dynamic(
   { ssr: false },
 );
 
+export type ParentCandidate = {
+  id: string;
+  name: string;
+};
+
 type Props = {
   entityId?: string;
   initialName?: string;
   initialContent?: Block[];
+  initialParentId?: string | null;
+  parentCandidates?: ParentCandidate[];
 };
 
 export function EntityEditor(props: Props) {

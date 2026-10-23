@@ -11,9 +11,14 @@ import Link from "next/link";
 import "./entity-editor.css";
 import {
   createEntity,
+  setEntityParent,
   updateEntity,
 } from "@/app/entities/actions/entity-actions";
 import { Input } from "@/components/ui/input";
+import {
+  EntityParentSelect,
+  type ParentCandidate,
+} from "@/components/entity-parent-select";
 import { BackLink } from "@/components/back-link";
 import { EntityMinimap } from "@/components/entity-minimap";
 import { Button } from "./ui/button";
@@ -34,6 +39,8 @@ type Props = {
   entityId?: string;
   initialName?: string;
   initialContent?: Block[];
+  initialParentId?: string | null;
+  parentCandidates?: ParentCandidate[];
 };
 
 type SaveStatus = "idle" | "unsaved" | "saving" | "saved";
@@ -62,10 +69,14 @@ export function EntityEditorInner({
   entityId,
   initialName,
   initialContent,
+  initialParentId = null,
+  parentCandidates = [],
 }: Props) {
   const router = useRouter();
   const [name, setName] = useState(initialName ?? "");
   const [status, setStatus] = useState<SaveStatus>("idle");
+  const [parentId, setParentId] = useState<string | null>(initialParentId);
+  const [parentError, setParentError] = useState<string | null>(null);
 
   // Estado con el id, solo para dibujar en pantalla (por ejemplo, mostrar el botón de historial).
   // Empieza con el id que llega por props (undefined si la ficha es nueva).
@@ -75,6 +86,7 @@ export function EntityEditorInner({
   // porque puede cambiar (de "sin id" a "con id") sin que React vuelva a montar el componente.
   const currentIdRef = useRef(entityId);
   const nameRef = useRef(initialName ?? "");
+  const parentIdRef = useRef<string | null>(initialParentId);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const editor = useCreateBlockNote({
@@ -90,7 +102,11 @@ export function EntityEditorInner({
     if (currentIdRef.current) {
       await updateEntity(currentIdRef.current, currentName, content);
     } else {
-      const newId = await createEntity(currentName, content);
+      const newId = await createEntity(
+        currentName,
+        content,
+        parentIdRef.current,
+      );
       currentIdRef.current = newId;
       setSavedEntityId(newId); // <- hace que aparezca el botón de historial
       router.replace(`/entities/${newId}`);
@@ -114,6 +130,22 @@ export function EntityEditorInner({
   useEditorChange(() => {
     scheduleSave();
   }, editor);
+
+  async function handleParentChange(nextParentId: string | null) {
+    const previous = parentIdRef.current;
+    parentIdRef.current = nextParentId;
+    setParentId(nextParentId);
+    setParentError(null);
+
+    if (!currentIdRef.current) return;
+
+    const result = await setEntityParent(currentIdRef.current, nextParentId);
+    if (!result.ok) {
+      parentIdRef.current = previous;
+      setParentId(previous);
+      setParentError(result.error);
+    }
+  }
 
   function handleNameChange(e: React.ChangeEvent<HTMLInputElement>) {
     const value = e.target.value;
@@ -160,6 +192,24 @@ export function EntityEditorInner({
               title="Document title"
               className="text-xl! font-semibold focus-visible:border-none focus-visible:ring-1 border-[0.5] border-transparent hover:border hover:border-border text-ellipsis w-80 md:w-80 overflow-scroll text-foreground/70 placeholder:text-foreground/40 bg-input/30"
             />
+
+            <MenuSeparator />
+
+            <div className="flex min-w-0 flex-col">
+              <EntityParentSelect
+                value={parentId}
+                candidates={parentCandidates}
+                onChange={(next) => {
+                  void handleParentChange(next);
+                }}
+                className="max-w-48 bg-input/30 text-foreground/70"
+              />
+              {parentError ? (
+                <span className="max-w-48 truncate text-xs text-destructive" role="alert" title={parentError}>
+                  {parentError}
+                </span>
+              ) : null}
+            </div>
 
             <MenuSeparator />
 
