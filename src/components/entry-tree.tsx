@@ -37,7 +37,7 @@ function EntryTreeNodeRow({
   }
 
   return (
-    <Collapsible defaultOpen className="group/collapsible">
+    <Collapsible className="group/collapsible">
       <div
         className="flex items-start gap-1"
         style={{ paddingLeft: depth * 16 }}
