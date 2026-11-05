@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { FilePlusCorner, FileUser } from "lucide-react";
+import type { ReactNode } from "react";
+import { FilePlusCorner, FileText, FileUser, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EntryList } from "@/components/entry-list";
 import type { EntryListItem } from "@/lib/entry-tree";
@@ -7,27 +8,38 @@ import type { EntryListItem } from "@/lib/entry-tree";
 type Props = {
   entries: EntryListItem[];
   currentEntryId?: string;
+  headerAction?: ReactNode;
 };
 
-// Shared by the home page and the sheet inside the editor, so both show the
-// same search, tree and rows.
-export function EntryExplorer({ entries, currentEntryId }: Props) {
+// Shared by the home page, the mobile Sheet and the desktop panel, so all of
+// them show the same search, tree and rows.
+export function EntryExplorer({
+  entries,
+  currentEntryId,
+  headerAction,
+}: Props) {
   return (
     <div>
       <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold flex items-center gap-2 mt-4">
-          <FileUser /> Entries
+        <h1 className="text-lg font-bold flex items-center gap-2 mt-4">
+          <FileText className="size-4" /> Entries
         </h1>
-        <Button
-          nativeButton={false}
-          className="text-base"
-          render={
-            <Link href="/entries/new">
-              <FilePlusCorner className="size-4" />
-              Add new
-            </Link>
-          }
-        />
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Add new"
+            title="Add new"
+            nativeButton={false}
+            className="button"
+            render={
+              <Link href="/entries/new">
+                <Plus className="size-4" />
+              </Link>
+            }
+          />
+          {headerAction}
+        </div>
       </div>
 
       {entries.length === 0 && (

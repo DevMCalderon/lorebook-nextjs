@@ -132,3 +132,11 @@
     @apply font-sans;
   }
 }
+
+@utility button {
+  @apply text-base text-foreground;
+
+  &:hover {
+    @apply bg-foreground/10!;
+  }
+}

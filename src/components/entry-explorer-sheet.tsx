@@ -26,7 +26,7 @@ export function EntryExplorerSheet({ entries, currentEntryId }: Props) {
             size="icon"
             aria-label="Open entry explorer"
             title="Open entry explorer"
-            className="fixed bottom-4 left-4 z-20 size-12 rounded-full shadow-lg"
+            className="fixed bottom-4 left-4 z-20 size-12 rounded-full shadow-lg xl:hidden"
           >
             <LibraryBig size={22} aria-hidden="true" />
           </Button>

@@ -20,9 +20,11 @@ import {
   type ParentCandidate,
 } from "@/components/entry-parent-select";
 import { BackLink } from "@/components/back-link";
+import { EntryExplorerPanel } from "@/components/entry-explorer-panel";
 import { EntryExplorerSheet } from "@/components/entry-explorer-sheet";
 import { EntryMinimap } from "@/components/entry-minimap";
 import type { EntryListItem } from "@/lib/entry-tree";
+import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import {
   EllipsisVertical,
@@ -65,10 +67,6 @@ const SAVE_STATUS_DISPLAY: Record<
 
 const SAVE_STATUSES = Object.keys(SAVE_STATUS_DISPLAY) as SaveStatus[];
 
-// Hover colors for the floating bar buttons, taken from the shared palette so
-// they stay readable in both the light and the dark scheme.
-const TOOLBAR_BUTTON_HOVER_CLASS = "hover:bg-foreground/10! text-foreground";
-
 export function EntryEditorInner({
   entryId,
   initialName,
@@ -86,6 +84,10 @@ export function EntryEditorInner({
   // Estado con el id, solo para dibujar en pantalla (por ejemplo, mostrar el botón de historial).
   // Empieza con el id que llega por props (undefined si la ficha es nueva).
   const [savedEntryId, setSavedEntryId] = useState(entryId);
+
+  // El explorador de escritorio se muestra abierto al entrar a una entry.
+  // En móvil el estado no afecta al Sheet, que mantiene su propio control.
+  const [isExplorerOpen, setIsExplorerOpen] = useState(true);
 
   // Guardamos el id en una "caja" que no se resetea entre renders,
   // porque puede cambiar (de "sin id" a "con id") sin que React vuelva a montar el componente.
@@ -184,11 +186,16 @@ export function EntryEditorInner({
     <div className="flex flex-col gap-1 pb-24" data-entry-palette>
       {/* Barra superior: se queda pegada arriba mientras haces scroll. Al ser "sticky"
           ocupa su propio espacio, así que no tapa el título de la ficha. */}
-      <div className="sticky top-0 z-30 flex flex-col w-full items-center self-center border-t border-[color:var(--entry-minimap-border)] px-2 py-1 text-[color:var(--entry-minimap-title-color)] shadow-lg backdrop-blur gap-1 bg-background/70 overflow-scroll lg:overflow-hidden">
+      <div
+        className={cn(
+          "sticky top-0 z-30 flex flex-col w-full items-center self-center border-t border-[color:var(--entry-minimap-border)] px-2 py-1 text-[color:var(--entry-minimap-title-color)] shadow-lg backdrop-blur gap-1 bg-background/70 overflow-scroll lg:overflow-hidden transition-[padding] duration-200",
+          entries && isExplorerOpen && "xl:pl-88 xl:pr-16 2xl:pr-56",
+        )}
+      >
         <div className="w-full flex flex-row justify-between items-center max-w-6xl">
           <div className="flex gap-1.5" aria-label="Home link">
             {/* backlink */}
-            <BackLink className={TOOLBAR_BUTTON_HOVER_CLASS} />
+            <BackLink className="button" />
 
             {/* entry name input */}
             <Input
@@ -208,7 +215,7 @@ export function EntryEditorInner({
               size="icon"
               aria-label="Undo"
               title="Undo"
-              className={TOOLBAR_BUTTON_HOVER_CLASS}
+              className="button"
               onClick={handleUndo}
             >
               <Undo2 className="size-4" />
@@ -220,7 +227,7 @@ export function EntryEditorInner({
               size="icon"
               aria-label="Redo"
               title="Redo"
-              className={TOOLBAR_BUTTON_HOVER_CLASS}
+              className="button"
               onClick={handleRedo}
             >
               <Redo2 className="size-4" />
@@ -264,7 +271,7 @@ export function EntryEditorInner({
                 nativeButton={false}
                 title="Version history"
                 aria-label="Version history"
-                className={TOOLBAR_BUTTON_HOVER_CLASS}
+                className="button"
                 render={
                   <Link href={`/entries/${savedEntryId}/history`}>
                     <RotateCcwClock className="size-6" />
@@ -312,21 +319,33 @@ export function EntryEditorInner({
         </div>
       </div>
 
-      <Container className="max-w-4xl! mt-0">
-        <BlockNoteView
-          editor={editor}
-          data-entry-editor
-          className="w-full text-left"
-        />
-      </Container>
+      <div
+        className={cn(
+          "transition-[padding] duration-200",
+          entries && isExplorerOpen && "xl:pl-88 xl:pr-16 2xl:pr-56",
+        )}
+      >
+        <Container className="max-w-4xl! mt-0">
+          <BlockNoteView
+            editor={editor}
+            data-entry-editor
+            className="w-full text-left"
+          />
+        </Container>
+      </div>
 
       <EntryMinimap editor={editor} />
 
       {entries ? (
-        <EntryExplorerSheet
-          entries={entries}
-          currentEntryId={savedEntryId}
-        />
+        <>
+          <EntryExplorerPanel
+            entries={entries}
+            currentEntryId={savedEntryId}
+            isOpen={isExplorerOpen}
+            onOpenChange={setIsExplorerOpen}
+          />
+          <EntryExplorerSheet entries={entries} currentEntryId={savedEntryId} />
+        </>
       ) : null}
     </div>
   );

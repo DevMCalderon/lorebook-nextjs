@@ -90,10 +90,8 @@ export function EntryList({ entries, currentEntryId }: Props) {
       .sort((a, b) => {
         const byDate =
           b.entry.updatedAt.getTime() - a.entry.updatedAt.getTime();
-      
-        return byDate !== 0
-          ? byDate
-          : compareByName(a.entry, b.entry);
+
+        return byDate !== 0 ? byDate : compareByName(a.entry, b.entry);
       });
   }, [entries, term]);
 

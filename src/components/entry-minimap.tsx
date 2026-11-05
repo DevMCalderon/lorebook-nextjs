@@ -142,7 +142,7 @@ export function EntryMinimap({ editor }: Props) {
       {/* Wide screens: floating panel on the right */}
       <nav
         aria-label="Entry outline"
-        className="hidden 2xl:flex flex-col fixed top-24 right-3 z-10 w-48 max-h-[calc(100vh-8rem)] overflow-y-auto rounded-md border border-[var(--entry-minimap-border)] bg-[var(--entry-minimap-background)] p-2 backdrop-blur"
+        className="hidden 2xl:flex flex-col fixed top-24 right-1 z-10 w-48 max-h-[calc(100vh-8rem)] overflow-y-auto rounded-md border border-border bg-background p-2 backdrop-blur"
       >
         <HeadingList
           headingItems={headingItems}
@@ -172,7 +172,7 @@ export function EntryMinimap({ editor }: Props) {
 
         <SheetContent
           side="right"
-          className="w-72 border-l border-[color:var(--entry-minimap-border)] bg-[color:var(--entry-minimap-background)] text-[color:var(--entry-minimap-title-color)] backdrop-blur-sm"
+          className="w-72 border-l border-[color:var(--entry-minimap-border)] bg-background text-foreground backdrop-blur-sm"
         >
           <SheetHeader>
             <SheetTitle className="text-[color:var(--entry-minimap-title-color)]">
