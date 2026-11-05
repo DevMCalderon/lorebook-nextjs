@@ -20,7 +20,9 @@ import {
   type ParentCandidate,
 } from "@/components/entry-parent-select";
 import { BackLink } from "@/components/back-link";
+import { EntryExplorerSheet } from "@/components/entry-explorer-sheet";
 import { EntryMinimap } from "@/components/entry-minimap";
+import type { EntryListItem } from "@/lib/entry-tree";
 import { Button } from "./ui/button";
 import {
   EllipsisVertical,
@@ -42,6 +44,7 @@ type Props = {
   initialContent?: Block[];
   initialParentId?: string | null;
   parentCandidates?: ParentCandidate[];
+  entries?: EntryListItem[];
 };
 
 type SaveStatus = "idle" | "unsaved" | "saving" | "saved";
@@ -72,6 +75,7 @@ export function EntryEditorInner({
   initialContent,
   initialParentId = null,
   parentCandidates = [],
+  entries,
 }: Props) {
   const router = useRouter();
   const [name, setName] = useState(initialName ?? "");
@@ -175,9 +179,9 @@ export function EntryEditorInner({
   }
 
   return (
-    // pb-16 deja espacio al final para que el botón flotante del esquema (en pantallas
-    // pequeñas) no tape el último texto.
-    <div className="flex flex-col gap-1" data-entry-palette>
+    // pb-24 deja espacio al final para que los botones flotantes del esquema y
+    // del explorador (en pantallas pequeñas) no tapen el último texto.
+    <div className="flex flex-col gap-1 pb-24" data-entry-palette>
       {/* Barra superior: se queda pegada arriba mientras haces scroll. Al ser "sticky"
           ocupa su propio espacio, así que no tapa el título de la ficha. */}
       <div className="sticky top-0 z-30 flex flex-col w-full items-center self-center border-t border-[color:var(--entry-minimap-border)] px-2 py-1 text-[color:var(--entry-minimap-title-color)] shadow-lg backdrop-blur gap-1 bg-background/70 overflow-scroll lg:overflow-hidden">
@@ -317,6 +321,8 @@ export function EntryEditorInner({
       </Container>
 
       <EntryMinimap editor={editor} />
+
+      {entries ? <EntryExplorerSheet entries={entries} /> : null}
     </div>
   );
 }

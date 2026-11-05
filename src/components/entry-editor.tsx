@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import type { Block } from "@blocknote/core";
+import type { EntryListItem } from "@/lib/entry-tree";
 
 const EntryEditorInner = dynamic(
   () => import("./entry-editor-inner").then((mod) => mod.EntryEditorInner),
@@ -19,6 +20,7 @@ type Props = {
   initialContent?: Block[];
   initialParentId?: string | null;
   parentCandidates?: ParentCandidate[];
+  entries?: EntryListItem[];
 };
 
 export function EntryEditor(props: Props) {

@@ -27,6 +27,7 @@ export default async function NewEntryPage({
       <EntryEditor
         initialParentId={initialParentId}
         parentCandidates={parentCandidates}
+        entries={entries}
       />
     </>
   );

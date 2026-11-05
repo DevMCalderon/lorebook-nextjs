@@ -34,11 +34,13 @@ export default async function EntryPage({
     <>
       <Navbar />
       <EntryEditor
+        key={entry.id}
         entryId={entry.id}
         initialName={entry.name}
         initialContent={entry.content as Block[]}
         initialParentId={entry.parentId}
         parentCandidates={getParentCandidates(entries, entry.id)}
+        entries={entries}
       />
     </>
   );
