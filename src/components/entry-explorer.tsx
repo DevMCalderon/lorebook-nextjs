@@ -6,11 +6,12 @@ import type { EntryListItem } from "@/lib/entry-tree";
 
 type Props = {
   entries: EntryListItem[];
+  currentEntryId?: string;
 };
 
 // Shared by the home page and the sheet inside the editor, so both show the
 // same search, tree and rows.
-export function EntryExplorer({ entries }: Props) {
+export function EntryExplorer({ entries, currentEntryId }: Props) {
   return (
     <div>
       <div className="flex justify-between items-center">
@@ -35,7 +36,9 @@ export function EntryExplorer({ entries }: Props) {
         </p>
       )}
 
-      {entries.length > 0 && <EntryList entries={entries} />}
+      {entries.length > 0 && (
+        <EntryList entries={entries} currentEntryId={currentEntryId} />
+      )}
     </div>
   );
 }

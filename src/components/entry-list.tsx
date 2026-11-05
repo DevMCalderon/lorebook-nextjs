@@ -6,7 +6,11 @@ import { EntryRow } from "@/components/entry-row";
 import { EntryTree } from "@/components/entry-tree";
 import { Input } from "@/components/ui/input";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { buildEntryTree, type EntryListItem } from "@/lib/entry-tree";
+import {
+  buildEntryTree,
+  getAncestorIds,
+  type EntryListItem,
+} from "@/lib/entry-tree";
 
 const SEARCH_DEBOUNCE_MS = 300;
 const BREADCRUMB_SEPARATOR = " › ";
@@ -45,9 +49,10 @@ function getAncestorNames(
 
 type Props = {
   entries: EntryListItem[];
+  currentEntryId?: string;
 };
 
-export function EntryList({ entries }: Props) {
+export function EntryList({ entries, currentEntryId }: Props) {
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
   // Si el input queda vacío mostramos todo de inmediato; al escribir esperamos el debounce.
@@ -56,6 +61,15 @@ export function EntryList({ entries }: Props) {
   const tree = useMemo(
     () => (term ? null : buildEntryTree(entries)),
     [entries, term],
+  );
+
+  // Los ancestros de la entry abierta se despliegan solos en el árbol.
+  const ancestorIds = useMemo(
+    () =>
+      currentEntryId
+        ? getAncestorIds(entries, currentEntryId)
+        : new Set<string>(),
+    [entries, currentEntryId],
   );
 
   const results = useMemo(() => {
@@ -101,7 +115,13 @@ export function EntryList({ entries }: Props) {
       </div>
 
       {tree ? (
-        tree.length > 0 && <EntryTree nodes={tree} />
+        tree.length > 0 && (
+          <EntryTree
+            nodes={tree}
+            currentEntryId={currentEntryId}
+            ancestorIds={ancestorIds}
+          />
+        )
       ) : results.length > 0 ? (
         <ul className="space-y-3">
           {results.map(({ entry, path }) => {
@@ -117,7 +137,10 @@ export function EntryList({ entries }: Props) {
                     {breadcrumb}
                   </p>
                 )}
-                <EntryRow node={entry} />
+                <EntryRow
+                  node={entry}
+                  isCurrent={entry.id === currentEntryId}
+                />
               </li>
             );
           })}

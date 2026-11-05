@@ -13,9 +13,10 @@ import type { EntryListItem } from "@/lib/entry-tree";
 
 type Props = {
   entries: EntryListItem[];
+  currentEntryId?: string;
 };
 
-export function EntryExplorerSheet({ entries }: Props) {
+export function EntryExplorerSheet({ entries, currentEntryId }: Props) {
   return (
     <Sheet>
       <SheetTrigger
@@ -39,7 +40,10 @@ export function EntryExplorerSheet({ entries }: Props) {
         <SheetTitle className="sr-only">Entries</SheetTitle>
 
         <div className="px-4 pb-6">
-          <EntryExplorer entries={entries} />
+          <EntryExplorer
+            entries={entries}
+            currentEntryId={currentEntryId}
+          />
         </div>
       </SheetContent>
     </Sheet>

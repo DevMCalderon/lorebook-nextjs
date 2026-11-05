@@ -322,7 +322,12 @@ export function EntryEditorInner({
 
       <EntryMinimap editor={editor} />
 
-      {entries ? <EntryExplorerSheet entries={entries} /> : null}
+      {entries ? (
+        <EntryExplorerSheet
+          entries={entries}
+          currentEntryId={savedEntryId}
+        />
+      ) : null}
     </div>
   );
 }
