@@ -1,8 +1,5 @@
 import { notFound } from "next/navigation";
-import {
-  getEntries,
-  getEntry,
-} from "@/app/entries/actions/entry-actions";
+import { getEntries, getEntry } from "@/app/entries/actions/entry-actions";
 import { EntryEditor } from "@/components/entry-editor";
 import { getParentCandidates } from "@/lib/entry-tree";
 import type { Block } from "@blocknote/core";

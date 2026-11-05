@@ -188,7 +188,7 @@ export function EntryEditorInner({
           ocupa su propio espacio, así que no tapa el título de la ficha. */}
       <div
         className={cn(
-          "sticky top-0 z-30 flex flex-col w-full items-center self-center border-t border-[color:var(--entry-minimap-border)] px-2 py-1 text-[color:var(--entry-minimap-title-color)] shadow-lg backdrop-blur gap-1 bg-background/70 overflow-scroll lg:overflow-hidden transition-[padding] duration-200",
+          "sticky top-10 z-30 flex flex-col w-full items-center self-center px-2 py-1 text-foreground shadow-lg backdrop-blur gap-1 bg-background/70 overflow-scroll lg:overflow-hidden transition-[padding] duration-200",
           entries && isExplorerOpen && "xl:pl-88 xl:pr-16 2xl:pr-56",
         )}
       >

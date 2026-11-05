@@ -20,15 +20,12 @@ export function EntryRow({ node, isCurrent = false }: Props) {
       >
         <Card
           className={cn(
-            "p-4 text-xl transition-colors hover:bg-foreground hover:text-background",
-            isCurrent && "bg-foreground/10",
+            "py-1.5 px-2 text-base transition-colors bg-background hover:bg-foreground hover:text-background",
+            isCurrent && "bg-primary/20",
           )}
         >
           <div className="flex items-center gap-2">
-            <span className="truncate font-medium">{node.name}</span>
-            <span className="shrink-0 text-base text-gray-400">
-              ({node.type})
-            </span>
+            <span className="truncate font-normal">{node.name}</span>
           </div>
         </Card>
       </Link>
@@ -36,7 +33,7 @@ export function EntryRow({ node, isCurrent = false }: Props) {
         variant="ghost"
         size="icon"
         nativeButton={false}
-        className="shrink-0"
+        className="shrink-0 button"
         title={`Add child of ${node.name}`}
         aria-label={`Add child of ${node.name}`}
         render={

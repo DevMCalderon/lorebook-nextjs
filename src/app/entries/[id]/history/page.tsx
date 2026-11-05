@@ -52,8 +52,8 @@ export default async function HistoryPage({
 
         {versions.length === 0 && (
           <p className="text-gray-500">
-            No saved versions yet. Versions are created automatically as you keep
-            editing.
+            No saved versions yet. Versions are created automatically as you
+            keep editing.
           </p>
         )}
 

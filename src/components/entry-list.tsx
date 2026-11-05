@@ -114,13 +114,15 @@ export function EntryList({ entries, currentEntryId }: Props) {
 
       {tree ? (
         tree.length > 0 && (
+          // default
           <EntryTree
             nodes={tree}
             currentEntryId={currentEntryId}
             ancestorIds={ancestorIds}
           />
         )
-      ) : results.length > 0 ? (
+      ) : // When searching for an entry
+      results.length > 0 ? (
         <ul className="space-y-3">
           {results.map(({ entry, path }) => {
             const breadcrumb = path.join(BREADCRUMB_SEPARATOR);

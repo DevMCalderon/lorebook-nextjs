@@ -53,7 +53,7 @@ function EntryTreeNodeRow({
         style={{ paddingLeft: depth * 16 }}
       >
         <CollapsibleTrigger
-          className="mt-3 inline-flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-muted"
+          className="self-center inline-flex size-4 shrink-0 items-center justify-center rounded-lg button"
           aria-label={`Toggle children of ${node.name}`}
         >
           <ChevronRight
