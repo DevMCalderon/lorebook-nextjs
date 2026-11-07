@@ -37,30 +37,23 @@ function EntryTreeNodeRow({
         className="flex items-start gap-1"
         style={{ paddingLeft: depth * 16 }}
       >
-        <span className="mt-3 size-8 shrink-0" aria-hidden="true" />
+        <span className="size-4" aria-hidden="true" />
         <EntryRow node={node} isCurrent={isCurrent} />
       </div>
     );
   }
 
   return (
-    <Collapsible
-      className="group/collapsible"
-      defaultOpen={ancestorIds?.has(node.id) ?? false}
-    >
+    <Collapsible defaultOpen={ancestorIds?.has(node.id) ?? false}>
       <div
         className="flex items-start gap-1"
         style={{ paddingLeft: depth * 16 }}
       >
         <CollapsibleTrigger
-          className="self-center inline-flex size-4 shrink-0 items-center justify-center rounded-lg button"
+          className="group/trigger self-center inline-flex size-4 shrink-0 items-center justify-center rounded-lg button"
           aria-label={`Toggle children of ${node.name}`}
         >
-          <ChevronRight
-            className={cn(
-              "size-4 transition-transform group-data-open/collapsible:rotate-90",
-            )}
-          />
+          <ChevronRight className="size-4 transition-transform group-data-panel-open/trigger:rotate-90" />
         </CollapsibleTrigger>
         <EntryRow node={node} isCurrent={isCurrent} />
       </div>
