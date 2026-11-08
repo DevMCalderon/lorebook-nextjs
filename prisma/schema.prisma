@@ -27,9 +27,38 @@ model Entry {
   children Entry[] @relation("EntryTree")
 
   versions EntryVersion[] // // el "álbum de snapshots" de esta ficha
+  scenes   Scene[]
 
   @@index([type])
   @@index([parentId])
+}
+
+model Scene {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  entryId String?
+  entry   Entry?  @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  fragments Fragment[]
+
+  @@index([entryId])
+  @@map("scenes")
+}
+
+model Fragment {
+  id           String   @id @default(cuid())
+  textFragment String   @db.VarChar(10000)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sceneId String?
+  scene   Scene?  @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+
+  @@index([sceneId])
+  @@map("fragments")
 }
 
 model EntryVersion {
