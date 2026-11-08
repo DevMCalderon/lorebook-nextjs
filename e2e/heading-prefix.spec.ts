@@ -1,0 +1,89 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "@playwright/test";
+import { Client } from "pg";
+
+const entryId = randomUUID();
+const entryName = `E2E heading prefix ${Date.now()}`;
+const headingBlockId = randomUUID();
+
+let database: Client | undefined;
+
+const initialContent = [
+  {
+    id: headingBlockId,
+    type: "heading",
+    props: {
+      backgroundColor: "default",
+      textColor: "default",
+      textAlignment: "left",
+      level: 1,
+    },
+    content: [{ type: "text", text: "Title", styles: {} }],
+    children: [],
+  },
+];
+
+test.beforeAll(async () => {
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  database = client;
+
+  await client.query(
+    `INSERT INTO "Entry" ("id", "name", "type", "content", "plainText", "updatedAt", "parentId")
+     VALUES ($1, $2, $3, $4::jsonb, $5, NOW(), $6)`,
+    [
+      entryId,
+      entryName,
+      "character",
+      JSON.stringify(initialContent),
+      "Title",
+      null,
+    ],
+  );
+});
+
+test.afterAll(async () => {
+  if (!database) {
+    return;
+  }
+
+  try {
+    await database.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+  } finally {
+    await database.end();
+  }
+});
+
+test("headings keep a real # prefix on load, while typing, and from the slash menu", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto(`/entries/${entryId}`);
+  await page.locator(".bn-editor").waitFor({ state: "visible" });
+
+  const firstHeading = page.locator('[data-content-type="heading"]').first();
+  await expect(firstHeading).toHaveText("# Title");
+
+  const outline = page.getByRole("navigation", { name: "Entry outline" });
+  await expect(outline).toBeVisible();
+  await expect(outline.getByTitle("# Title")).toBeVisible();
+
+  await firstHeading.click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("## Subtitle");
+
+  await expect(page.locator('[data-content-type="heading"]').nth(1)).toHaveText(
+    "## Subtitle",
+  );
+
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/");
+  await page.keyboard.type("Heading 1");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Slash");
+
+  await expect(page.locator('[data-content-type="heading"]').nth(2)).toHaveText(
+    "# Slash",
+  );
+});
