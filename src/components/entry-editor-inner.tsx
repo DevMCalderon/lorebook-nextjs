@@ -42,6 +42,8 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import {
+  ChevronDown,
+  ChevronUp,
   EllipsisVertical,
   LoaderCircle,
   MessageCircleMore,
@@ -148,9 +150,7 @@ function adjustHeadingCursor(editor: BlockNoteEditor) {
   editor.setTextCursorPosition(activeBlock, "end");
 }
 
-function fixCopiedHeadingMarkdown(
-  event: React.ClipboardEvent<HTMLDivElement>,
-) {
+function fixCopiedHeadingMarkdown(event: React.ClipboardEvent<HTMLDivElement>) {
   const clipboardData = event.clipboardData;
   if (!clipboardData) return;
 
@@ -314,6 +314,17 @@ export function EntryEditorInner({
     editor.focus();
   }
 
+  function handleScrollToTop() {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function handleScrollToBottom() {
+    window.scrollTo({
+      top: document.documentElement.scrollHeight,
+      behavior: "smooth",
+    });
+  }
+
   return (
     // pb-24 deja espacio al final para que los botones flotantes del esquema y
     // del explorador (en pantallas pequeñas) no tapen el último texto.
@@ -468,6 +479,29 @@ export function EntryEditorInner({
             onCut={fixCopiedHeadingMarkdown}
           />
         </Container>
+      </div>
+
+      <div className="fixed bottom-1 right-1 z-20 flex flex-row gap-2">
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label="Scroll to top"
+          title="Scroll to top"
+          className="size-10 rounded-full shadow-lg"
+          onClick={handleScrollToTop}
+        >
+          <ChevronUp size={4} aria-hidden="true" />
+        </Button>
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label="Scroll to bottom"
+          title="Scroll to bottom"
+          className="size-10 rounded-full shadow-lg"
+          onClick={handleScrollToBottom}
+        >
+          <ChevronDown size={4} aria-hidden="true" />
+        </Button>
       </div>
 
       <EntryMinimap editor={editor} />

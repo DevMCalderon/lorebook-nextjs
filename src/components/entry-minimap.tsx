@@ -142,7 +142,7 @@ export function EntryMinimap({ editor }: Props) {
       {/* Wide screens: floating panel on the right */}
       <nav
         aria-label="Entry outline"
-        className="hidden 2xl:flex flex-col fixed top-24 right-1 z-10 w-48 max-h-[calc(100vh-8rem)] overflow-y-auto rounded-md border border-border bg-background p-2 backdrop-blur"
+        className="hidden 2xl:flex flex-col fixed top-24 right-1 z-10 w-48 max-h-[calc(100vh-9rem)] overflow-y-auto rounded-md border border-border bg-background p-2 backdrop-blur"
       >
         <HeadingList
           headingItems={headingItems}
@@ -151,7 +151,7 @@ export function EntryMinimap({ editor }: Props) {
       </nav>
 
       {/* Smaller screens: floating button that opens the outline in a Sheet.
-          It sits above the floating action bar (bottom-20) so they don't overlap. */}
+          It sits above the scroll-to-top/bottom buttons (bottom-36) so they don't overlap. */}
       <Sheet
         open={isSheetOpen}
         onOpenChange={setIsSheetOpen}
@@ -163,7 +163,7 @@ export function EntryMinimap({ editor }: Props) {
               variant="outline"
               size="icon"
               aria-label="Open entry outline"
-              className="fixed bottom-20 right-4 z-20 size-12 rounded-full shadow-lg 2xl:hidden"
+              className="fixed bottom-36 right-4 z-20 size-12 rounded-full shadow-lg 2xl:hidden"
             >
               <ListTree size={22} aria-hidden="true" />
             </Button>
