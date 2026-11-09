@@ -86,4 +86,16 @@ test("headings keep a real # prefix on load, while typing, and from the slash me
   await expect(page.locator('[data-content-type="heading"]').nth(2)).toHaveText(
     "# Slash",
   );
+
+  // Escribir un prefijo al inicio de un párrafo con texto no debe borrar
+  // ese texto, y el cursor debe quedar justo después del prefijo.
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Keep this text");
+  await page.keyboard.press("Home");
+  await page.keyboard.type("#### ");
+  await page.keyboard.type("New ");
+
+  const fourthHeading = page.locator('[data-content-type="heading"]').nth(3);
+  await expect(fourthHeading).toHaveText("#### New Keep this text");
+  await expect(fourthHeading).toHaveAttribute("data-level", "4");
 });
