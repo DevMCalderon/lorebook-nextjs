@@ -44,9 +44,11 @@ import { Button } from "./ui/button";
 import {
   ChevronDown,
   ChevronUp,
+  Eye,
   EllipsisVertical,
   LoaderCircle,
   MessageCircleMore,
+  Pencil,
   Redo2,
   RotateCcwClock,
   SaveCheck,
@@ -175,6 +177,7 @@ export function EntryEditorInner({
   const router = useRouter();
   const [name, setName] = useState(initialName ?? "");
   const [status, setStatus] = useState<SaveStatus>("idle");
+  const [isEditing, setIsEditing] = useState(false);
   const [parentId, setParentId] = useState<string | null>(initialParentId);
   const [parentError, setParentError] = useState<string | null>(null);
 
@@ -347,6 +350,7 @@ export function EntryEditorInner({
               type="text"
               value={name}
               onChange={handleNameChange}
+              readOnly={!isEditing}
               placeholder="Untitled"
               title="Document title"
               className="text-lg! md:text-xl! font-semibold focus-visible:border-none focus-visible:ring-1 border-[0.5] border-transparent hover:border hover:border-border text-ellipsis w-30 max-w-full min-w-0 md:w-auto md:max-w-96 md:field-sizing-content text-foreground/70 placeholder:text-foreground/40 bg-input/20!"
@@ -361,6 +365,7 @@ export function EntryEditorInner({
               aria-label="Undo"
               title="Undo"
               className="button"
+              disabled={!isEditing}
               onClick={handleUndo}
             >
               <Undo2 className="size-4" />
@@ -373,6 +378,7 @@ export function EntryEditorInner({
               aria-label="Redo"
               title="Redo"
               className="button"
+              disabled={!isEditing}
               onClick={handleRedo}
             >
               <Redo2 className="size-4" />
@@ -441,7 +447,7 @@ export function EntryEditorInner({
             <MenuSeparator />
 
             {/* Select parent entry */}
-            <div className="flex flex-col">
+            <div className="flex flex-col" inert={!isEditing}>
               <EntryParentSelect
                 value={parentId}
                 candidates={parentCandidates}
@@ -473,6 +479,7 @@ export function EntryEditorInner({
         <Container className="max-w-4xl! mt-0">
           <BlockNoteView
             editor={editor}
+            editable={isEditing}
             data-entry-editor
             className="w-full text-left"
             onCopy={fixCopiedHeadingMarkdown}
@@ -481,7 +488,7 @@ export function EntryEditorInner({
         </Container>
       </div>
 
-      <div className="fixed bottom-1 right-30 z-20 flex flex-row gap-2">
+      <div className="fixed bottom-1 right-14 z-20 flex flex-row gap-2">
         <Button
           variant="outline"
           size="icon"
@@ -503,6 +510,18 @@ export function EntryEditorInner({
           <ChevronDown size={4} aria-hidden="true" />
         </Button>
       </div>
+
+      <Button
+        variant="outline"
+        size="lg"
+        aria-label={isEditing ? "Finish editing" : "Edit entry"}
+        aria-pressed={isEditing}
+        title={isEditing ? "Finish editing" : "Edit entry"}
+        className="fixed bottom-1 left-1/2 z-30 -translate-x-1/2 rounded-full shadow-lg bg-background/80!"
+        onClick={() => setIsEditing((editing) => !editing)}
+      >
+        {isEditing ? <Eye aria-hidden="true" /> : <Pencil aria-hidden="true" />}
+      </Button>
 
       <EntryMinimap editor={editor} />
 
