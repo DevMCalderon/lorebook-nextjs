@@ -20,8 +20,8 @@ export function EntryExplorer({
 }: Props) {
   return (
     <div>
-      <div className="flex justify-between items-center">
-        <h1 className="text-lg font-bold flex items-center gap-2 mt-4">
+      <div className="flex items-center">
+        <h1 className="text-lg font-bold flex items-center gap-2">
           <FileText className="size-4" /> Entries
         </h1>
         <div className="flex items-center gap-1">
@@ -43,7 +43,7 @@ export function EntryExplorer({
       </div>
 
       {entries.length === 0 && (
-        <p className="text-lg text-gray-500 text-center">
+        <p className="text-lg text-muted-foreground text-center">
           You don&apos;t have any entries yet. Create your first one.
         </p>
       )}

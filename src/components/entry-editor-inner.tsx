@@ -481,13 +481,13 @@ export function EntryEditorInner({
         </Container>
       </div>
 
-      <div className="fixed bottom-1 right-1 z-20 flex flex-row gap-2">
+      <div className="fixed bottom-1 right-30 z-20 flex flex-row gap-2">
         <Button
           variant="outline"
           size="icon"
           aria-label="Scroll to top"
           title="Scroll to top"
-          className="size-10 rounded-full shadow-lg"
+          className="size-10 rounded-full shadow-lg bg-background/80!"
           onClick={handleScrollToTop}
         >
           <ChevronUp size={4} aria-hidden="true" />
@@ -497,7 +497,7 @@ export function EntryEditorInner({
           size="icon"
           aria-label="Scroll to bottom"
           title="Scroll to bottom"
-          className="size-10 rounded-full shadow-lg"
+          className="size-10 rounded-full shadow-lg bg-background/80!"
           onClick={handleScrollToBottom}
         >
           <ChevronDown size={4} aria-hidden="true" />

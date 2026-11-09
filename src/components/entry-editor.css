@@ -21,11 +21,11 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --entry-editor-heading-1-color: #ffd67d;
-    --entry-editor-heading-2-color: #9dffff;
-    --entry-editor-heading-3-color: #b8f5a0;
-    --entry-editor-heading-4-color: #f5a3d9;
-    --entry-editor-heading-5-color: #c4b5fd;
+    --entry-editor-heading-1-color: #ffe2a2;
+    --entry-editor-heading-2-color: #d1ffff;
+    --entry-editor-heading-3-color: #bacab5;
+    --entry-editor-heading-4-color: #c5bcdb;
+    --entry-editor-heading-5-color: #a7a7a7;
 
     --entry-minimap-background: rgba(36, 39, 54, 0.9);
     --entry-minimap-border: rgba(255, 255, 255, 0.15);
@@ -46,7 +46,7 @@
 
 :is(.bn-root, .bn-container)[data-entry-editor][data-color-scheme="dark"] {
   --bn-colors-editor-text: #e5e7eb;
-  --bn-colors-editor-background: #242736;
+  --bn-colors-editor-background: #232226;
   --entry-editor-heading-highlight-color: rgba(250, 204, 21, 0.3);
 }
 
@@ -68,14 +68,15 @@
    54px back from the sm breakpoint (640px) up. */
 
 [data-entry-editor] .bn-editor {
-  padding-inline: 54px;
+  /* padding-inline: 54px; */
+  padding-inline: 25px;
 }
 
-/* @media (min-width: 640px) {
+@media (min-width: 640px) {
   [data-entry-editor] .bn-editor {
-    padding-inline: 54px;
+    padding-inline: 50px;
   }
-} */
+}
 
 /* ---------- Heading colors and weights ----------
    One rule per level, so each color and weight can be tuned on its own.
@@ -90,7 +91,7 @@
   [data-content-type="heading"][data-level="1"]
   .bn-inline-content {
   color: var(--entry-editor-heading-1-color);
-  font-weight: 700;
+  font-weight: 500;
 }
 
 /* Heading 2 (##). The width and padding keep the heading text aligned with
@@ -99,33 +100,29 @@
   [data-content-type="heading"][data-level="2"]
   .bn-inline-content {
   width: fit-content;
-  padding-inline: 0.4em;
   color: var(--entry-editor-heading-2-color);
-  font-weight: 700;
+  font-weight: 500;
 }
 
 [data-entry-editor]
   [data-content-type="heading"][data-level="3"]
   .bn-inline-content {
   color: var(--entry-editor-heading-3-color);
-  padding-inline: 0.8em;
-  font-weight: 700;
+  font-weight: 500;
 }
 
 [data-entry-editor]
   [data-content-type="heading"][data-level="4"]
   .bn-inline-content {
   color: var(--entry-editor-heading-4-color);
-  padding-inline: 1.2em;
-  font-weight: 700;
+  font-weight: 500;
 }
 
 [data-entry-editor]
   [data-content-type="heading"][data-level="5"]
   .bn-inline-content {
   color: var(--entry-editor-heading-5-color);
-  padding-inline: 1.6em;
-  font-weight: 700;
+  font-weight: 500;
 }
 
 /* ---------- Heading sizes ----------
@@ -134,35 +131,34 @@
 
 [data-entry-editor] [data-content-type="heading"]:not([data-level]),
 [data-entry-editor] [data-content-type="heading"][data-level="1"] {
-  --level: 2.5em;
+  --level: 1.9em;
 }
 
 [data-entry-editor] [data-content-type="heading"][data-level="2"] {
-  --level: 1.5em;
-}
-[data-entry-editor] [data-content-type="heading"][data-level="3"] {
   --level: 1.2em;
 }
-[data-entry-editor] [data-content-type="heading"][data-level="4"] {
+[data-entry-editor] [data-content-type="heading"][data-level="3"] {
   --level: 1.1em;
 }
+[data-entry-editor] [data-content-type="heading"][data-level="4"] {
+  --level: 1em;
+}
 [data-entry-editor] [data-content-type="heading"][data-level="5"] {
-  --level: 1.05em;
+  --level: 0.9em;
 }
 
 [data-entry-editor] [data-prev-level="1"] {
-  --prev-level: 2.5em;
+  --prev-level: 1.9em;
 }
 [data-entry-editor] [data-prev-level="2"] {
-  --prev-level: 1.5em;
-}
-[data-entry-editor] [data-prev-level="3"] {
   --prev-level: 1.2em;
 }
-[data-entry-editor] [data-prev-level="4"] {
+[data-entry-editor] [data-prev-level="3"] {
   --prev-level: 1.1em;
 }
-[data-entry-editor] [data-prev-level="5"] {
-  --prev-level: 1.05em;
+[data-entry-editor] [data-prev-level="4"] {
+  --prev-level: 1em;
 }
-
+[data-entry-editor] [data-prev-level="5"] {
+  --prev-level: 0.9em;
+}

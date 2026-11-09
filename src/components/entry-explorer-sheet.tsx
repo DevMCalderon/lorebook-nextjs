@@ -26,7 +26,7 @@ export function EntryExplorerSheet({ entries, currentEntryId }: Props) {
             size="icon"
             aria-label="Open entry explorer"
             title="Open entry explorer"
-            className="fixed bottom-4 left-4 z-20 size-12 rounded-full shadow-lg xl:hidden"
+            className="fixed bottom-1 left-1 z-20 size-12 rounded-full shadow-lg xl:hidden bg-background/80!"
           >
             <LibraryBig size={22} aria-hidden="true" />
           </Button>
@@ -35,15 +35,12 @@ export function EntryExplorerSheet({ entries, currentEntryId }: Props) {
 
       <SheetContent
         side="left"
-        className="overflow-y-auto border-r border-[color:var(--entry-minimap-border)] bg-[color:var(--entry-minimap-background)] pt-14 text-[color:var(--entry-minimap-title-color)] backdrop-blur-sm data-[side=left]:w-[92vw] data-[side=left]:sm:max-w-md"
+        className="overflow-y-auto border-r border-border bg-background pt-4 text-foreground backdrop-blur-sm data-[side=left]:w-[92vw] data-[side=left]:sm:max-w-md"
       >
         <SheetTitle className="sr-only">Entries</SheetTitle>
 
-        <div className="px-4 pb-6">
-          <EntryExplorer
-            entries={entries}
-            currentEntryId={currentEntryId}
-          />
+        <div className="px-4 pb-4">
+          <EntryExplorer entries={entries} currentEntryId={currentEntryId} />
         </div>
       </SheetContent>
     </Sheet>

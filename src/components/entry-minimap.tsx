@@ -20,7 +20,7 @@ type HeadingItem = {
 };
 
 const MAX_HEADING_LEVEL = 3;
-const INDENT_PER_LEVEL_PX = 10;
+const INDENT_PER_LEVEL_PX = 15;
 
 // Only the text of this block, without its nested children.
 function getOwnText(block: Block): string {
@@ -59,9 +59,9 @@ function collectHeadingItems(blocks: Block[]): HeadingItem[] {
 
 function getHeadingTextClass(level: number): string {
   if (level === 1) return "text-sm font-bold";
-  if (level === 2) return "text-[13px] font-semibold";
-  if (level === 3) return "text-xs font-semibold";
-  return "text-xs font-normal";
+  if (level === 2) return "text-sm font-semibold";
+  if (level === 3) return "text-sm font-semibold";
+  return "text-sm font-normal";
 }
 
 type HeadingListProps = {
@@ -79,7 +79,7 @@ function HeadingList({ headingItems, onHeadingClick }: HeadingListProps) {
           type="button"
           onClick={() => onHeadingClick(headingItem.blockId)}
           title={headingItem.title}
-          className={`shrink-0 truncate rounded px-1 py-0.5 text-left hover:bg-[var(--entry-minimap-hover-background)] ${getHeadingTextClass(headingItem.level)}`}
+          className={`shrink-0 truncate rounded px-0.5 py-0.5 text-left hover:bg-[var(--entry-minimap-hover-background)] ${getHeadingTextClass(headingItem.level)}`}
           style={{
             marginLeft: `${(headingItem.level - 1) * INDENT_PER_LEVEL_PX}px`,
             color: `var(--entry-editor-heading-${headingItem.level}-color)`,
@@ -141,8 +141,8 @@ export function EntryMinimap({ editor }: Props) {
     <>
       {/* Wide screens: floating panel on the right */}
       <nav
-        aria-label="Entry outline"
-        className="hidden 2xl:flex flex-col fixed top-24 right-1 z-10 w-48 max-h-[calc(100vh-9rem)] overflow-y-auto rounded-md border border-border bg-background p-2 backdrop-blur"
+        aria-label="Entry index"
+        className="hidden 2xl:flex flex-col fixed top-24 right-1 z-10 w-72 max-h-[calc(100vh-9rem)] overflow-y-auto rounded-md border border-border bg-background p-2 backdrop-blur"
       >
         <HeadingList
           headingItems={headingItems}
@@ -162,8 +162,8 @@ export function EntryMinimap({ editor }: Props) {
             <Button
               variant="outline"
               size="icon"
-              aria-label="Open entry outline"
-              className="fixed bottom-36 right-4 z-20 size-12 rounded-full shadow-lg 2xl:hidden"
+              aria-label="Open entry index"
+              className="fixed bottom-1 right-1 z-20 size-12 rounded-full shadow-lg 2xl:hidden bg-background/80!"
             >
               <ListTree size={22} aria-hidden="true" />
             </Button>
@@ -172,12 +172,10 @@ export function EntryMinimap({ editor }: Props) {
 
         <SheetContent
           side="right"
-          className="w-72 border-l border-[color:var(--entry-minimap-border)] bg-background text-foreground backdrop-blur-sm"
+          className="w-6/12! border-l border-border bg-background text-foreground"
         >
           <SheetHeader>
-            <SheetTitle className="text-[color:var(--entry-minimap-title-color)]">
-              Outline
-            </SheetTitle>
+            <SheetTitle className="text-base text-foreground">Index</SheetTitle>
           </SheetHeader>
 
           <nav
