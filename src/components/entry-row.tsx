@@ -1,8 +1,22 @@
 import Link from "next/link";
-import { FilePlusCorner } from "lucide-react";
+import {
+  Copy,
+  EllipsisVertical,
+  FilePlusCorner,
+  FolderInput,
+  Tags,
+  Trash,
+} from "lucide-react";
 import type { EntryListItem } from "@/lib/entry-tree";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -42,6 +56,37 @@ export function EntryRow({ node, isCurrent = false }: Props) {
           </Link>
         }
       />
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          className={cn(
+            buttonVariants({ variant: "ghost", size: "icon" }),
+            "shrink-0",
+          )}
+          title={`Actions for ${node.name}`}
+          aria-label={`Actions for ${node.name}`}
+        >
+          <EllipsisVertical className="size-4" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-44">
+          <DropdownMenuItem>
+            <FolderInput />
+            Move
+          </DropdownMenuItem>
+          <DropdownMenuItem>
+            <Tags />
+            Categories
+          </DropdownMenuItem>
+          <DropdownMenuItem>
+            <Copy />
+            Duplicate
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive">
+            <Trash />
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
