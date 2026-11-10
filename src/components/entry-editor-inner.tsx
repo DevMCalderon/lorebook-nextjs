@@ -597,7 +597,7 @@ export function EntryEditorInner({
         aria-label={isEditing ? "Finish editing" : "Edit entry"}
         aria-pressed={isEditing}
         title={isEditing ? "Finish editing" : "Edit entry"}
-        className="fixed bottom-20 right-1 z-30 -translate-x-1/2 rounded-full shadow-lg bg-primary/90 text-background lg:hidden size-13 hover:bg-primary"
+        className="fixed bottom-15 right-4 z-30 rounded-full shadow-lg bg-primary/90 text-background lg:hidden size-13 hover:bg-primary"
         onClick={() =>
           isEditingOnMobile ? exitEditingMode() : enterEditingMode()
         }
