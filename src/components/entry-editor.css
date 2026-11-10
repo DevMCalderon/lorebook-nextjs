@@ -55,10 +55,20 @@
 
 [data-entry-editor] {
   --entry-editor-font-size: 15.5px;
+  --entry-editor-paragraph-gap: 0.5rem;
 }
 
 [data-entry-editor] .bn-editor {
   font-size: var(--entry-editor-font-size);
+}
+
+/* ---------- Paragraph spacing ---------- */
+
+[data-entry-editor]
+  .bn-block-outer:has(
+    > .bn-block > .bn-block-content[data-content-type="paragraph"]
+  ):not(:last-child) {
+  margin-block-end: var(--entry-editor-paragraph-gap);
 }
 
 /* ---------- Editor side padding ----------
