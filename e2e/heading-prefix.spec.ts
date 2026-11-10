@@ -64,7 +64,7 @@ test("headings keep a real # prefix on load, while typing, and from the slash me
   const firstHeading = page.locator('[data-content-type="heading"]').first();
   await expect(firstHeading).toHaveText("# Title");
 
-  const outline = page.getByRole("navigation", { name: "Entry outline" });
+  const outline = page.getByRole("navigation", { name: "Entry index" });
   await expect(outline).toBeVisible();
   await expect(outline.getByTitle("# Title")).toBeVisible();
 

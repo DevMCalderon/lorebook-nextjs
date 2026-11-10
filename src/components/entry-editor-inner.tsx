@@ -1,5 +1,11 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   useCreateBlockNote,
   useEditorChange,
@@ -9,6 +15,7 @@ import { BlockNoteView } from "@blocknote/mantine";
 import type { Block, BlockNoteEditor } from "@blocknote/core";
 import "@blocknote/core/fonts/inter.css";
 import "@blocknote/mantine/style.css";
+import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
@@ -71,6 +78,32 @@ type Props = {
 type SaveStatus = "idle" | "unsaved" | "saving" | "saved";
 
 const SAVE_DELAY_MS = 1500;
+const DOUBLE_TAP_DELAY_MS = 300;
+const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)"; // breakpoint lg de Tailwind
+
+// Entries creadas en esta pestaña: al remontar tras router.replace seguimos
+// en edición en móvil, en lugar de volver al modo lectura a media escritura.
+const entriesCreatedInThisSession = new Set<string>();
+
+function subscribeToDesktopQuery(onChange: () => void) {
+  const mediaQuery = window.matchMedia(DESKTOP_MEDIA_QUERY);
+  mediaQuery.addEventListener("change", onChange);
+  return () => mediaQuery.removeEventListener("change", onChange);
+}
+
+function getIsDesktopSnapshot() {
+  return window.matchMedia(DESKTOP_MEDIA_QUERY).matches;
+}
+
+function useIsDesktop() {
+  // En escritorio el editor siempre es editable: se deriva del ancho,
+  // no del estado del botón de editar.
+  return useSyncExternalStore(
+    subscribeToDesktopQuery,
+    getIsDesktopSnapshot,
+    () => false,
+  );
+}
 
 // Ícono y texto de cada estado de guardado. Se dibujan todos a la vez (solo uno visible)
 // para que el área del estado siempre mida lo mismo y la barra no se mueva.
@@ -177,7 +210,11 @@ export function EntryEditorInner({
   const router = useRouter();
   const [name, setName] = useState(initialName ?? "");
   const [status, setStatus] = useState<SaveStatus>("idle");
-  const [isEditing, setIsEditing] = useState(false);
+  const isDesktop = useIsDesktop();
+  const [isEditingOnMobile, setIsEditingOnMobile] = useState(
+    () => !entryId || entriesCreatedInThisSession.has(entryId),
+  );
+  const isEditing = isDesktop || isEditingOnMobile;
   const [parentId, setParentId] = useState<string | null>(initialParentId);
   const [parentError, setParentError] = useState<string | null>(null);
 
@@ -204,6 +241,7 @@ export function EntryEditorInner({
   const parentIdRef = useRef<string | null>(initialParentId);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previousBlockStatesRef = useRef<Map<string, BlockState> | null>(null);
+  const lastContentTapRef = useRef(0);
 
   const editor = useCreateBlockNote({
     schema: entryEditorSchema,
@@ -236,6 +274,7 @@ export function EntryEditorInner({
         parentIdRef.current,
       );
       currentIdRef.current = newId;
+      entriesCreatedInThisSession.add(newId);
       setSavedEntryId(newId); // <- hace que aparezca el botón de historial
       router.replace(`/entries/${newId}`);
     }
@@ -328,6 +367,35 @@ export function EntryEditorInner({
     });
   }
 
+  function enterEditingMode() {
+    // Forzamos el commit para que BlockNote ya sea editable al llamar a focus().
+    // Todo ocurre dentro del gesto del usuario: iOS no abre el teclado si
+    // focus() se ejecuta después de que el gesto haya terminado.
+    flushSync(() => setIsEditingOnMobile(true));
+    editor.focus();
+  }
+
+  function exitEditingMode() {
+    editor.blur(); // cierra el teclado del móvil
+    setIsEditingOnMobile(false);
+    // Si la entry se creó en esta pestaña, al reabrirla debe verse en modo lectura.
+    if (savedEntryId) entriesCreatedInThisSession.delete(savedEntryId);
+  }
+
+  function handleContentTap(event: React.MouseEvent<HTMLDivElement>) {
+    if (isEditing) return;
+    if ((event.target as Element).closest("a, button")) return;
+
+    const now = Date.now();
+    if (now - lastContentTapRef.current > DOUBLE_TAP_DELAY_MS) {
+      lastContentTapRef.current = now;
+      return;
+    }
+
+    lastContentTapRef.current = 0;
+    enterEditingMode();
+  }
+
   return (
     // pb-24 deja espacio al final para que los botones flotantes del esquema y
     // del explorador (en pantallas pequeñas) no tapen el último texto.
@@ -343,7 +411,16 @@ export function EntryEditorInner({
         <div className="w-full flex flex-row justify-between items-center max-w-6xl">
           <div className="flex gap-1.5" aria-label="Home link">
             {/* backlink */}
-            <BackLink className="button" />
+            <BackLink
+              className="button"
+              onClick={(event) => {
+                // En escritorio siempre navega; en móvil editando, el primer
+                // tap solo vuelve al modo lectura.
+                if (isDesktop || !isEditingOnMobile) return;
+                event.preventDefault();
+                exitEditingMode();
+              }}
+            />
 
             {/* entry name input */}
             <Input
@@ -472,9 +549,11 @@ export function EntryEditorInner({
 
       <div
         className={cn(
-          "transition-[padding] duration-200",
+          // touch-manipulation evita el zoom del navegador al hacer doble tap.
+          "transition-[padding] duration-200 touch-manipulation",
           entries && isExplorerOpen && "xl:pl-88 xl:pr-16 2xl:pr-56",
         )}
+        onClick={handleContentTap}
       >
         <Container className="max-w-4xl! mt-0">
           <BlockNoteView
@@ -511,16 +590,23 @@ export function EntryEditorInner({
         </Button>
       </div>
 
+      {/* boton editar entry */}
       <Button
-        variant="outline"
-        size="lg"
+        variant="default"
+        size="icon-lg"
         aria-label={isEditing ? "Finish editing" : "Edit entry"}
         aria-pressed={isEditing}
         title={isEditing ? "Finish editing" : "Edit entry"}
-        className="fixed bottom-1 left-1/2 z-30 -translate-x-1/2 rounded-full shadow-lg bg-background/80!"
-        onClick={() => setIsEditing((editing) => !editing)}
+        className="fixed bottom-20 right-1 z-30 -translate-x-1/2 rounded-full shadow-lg bg-primary/90 text-background lg:hidden size-13 hover:bg-primary"
+        onClick={() =>
+          isEditingOnMobile ? exitEditingMode() : enterEditingMode()
+        }
       >
-        {isEditing ? <Eye aria-hidden="true" /> : <Pencil aria-hidden="true" />}
+        {isEditing ? (
+          <Eye aria-hidden="true" />
+        ) : (
+          <Pencil className="size-4" aria-hidden="true" />
+        )}
       </Button>
 
       <EntryMinimap editor={editor} />
