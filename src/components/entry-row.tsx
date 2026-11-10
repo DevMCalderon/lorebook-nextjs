@@ -1,4 +1,8 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useState, useTransition } from "react";
 import {
   Copy,
   EllipsisVertical,
@@ -7,6 +11,8 @@ import {
   Tags,
   Trash,
 } from "lucide-react";
+import { deleteEntry } from "@/app/entries/actions/entry-actions";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import type { EntryListItem } from "@/lib/entry-tree";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -22,9 +28,61 @@ import { cn } from "@/lib/utils";
 type Props = {
   node: EntryListItem;
   isCurrent?: boolean;
+  descendantCount?: number;
 };
 
-export function EntryRow({ node, isCurrent = false }: Props) {
+export function EntryRow({
+  node,
+  isCurrent = false,
+  descendantCount = 0,
+}: Props) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  function openConfirmation() {
+    setDeleteError(null);
+    setIsConfirmOpen(true);
+  }
+
+  function handleDelete() {
+    setDeleteError(null);
+
+    startTransition(async () => {
+      try {
+        const result = await deleteEntry(node.id);
+
+        if (!result.ok) {
+          setDeleteError(result.error);
+          return;
+        }
+
+        setIsConfirmOpen(false);
+
+        // Si la entry abierta estaba dentro de la rama borrada, nos vamos al
+        // inicio para no quedarnos en una página que ahora devuelve 404.
+        const currentEntryId = pathname.match(/^\/entries\/([^/]+)/)?.[1];
+        if (currentEntryId && result.deletedIds.includes(currentEntryId)) {
+          router.replace("/");
+          return;
+        }
+
+        router.refresh();
+      } catch {
+        setDeleteError("Could not delete this entry. Please try again.");
+      }
+    });
+  }
+
+  const subEntriesText =
+    descendantCount === 0
+      ? ""
+      : descendantCount === 1
+        ? " and its 1 sub-entry"
+        : ` and its ${descendantCount} sub-entries`;
+
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
       <Link
@@ -81,12 +139,28 @@ export function EntryRow({ node, isCurrent = false }: Props) {
             Duplicate
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive">
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={isPending}
+            onClick={openConfirmation}
+          >
             <Trash />
             Delete
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+
+      <ConfirmDialog
+        open={isConfirmOpen}
+        onOpenChange={setIsConfirmOpen}
+        title="Delete entry?"
+        description={`“${node.name}”${subEntriesText} will be moved to Trash. You can restore it within 30 days.`}
+        confirmLabel="Delete"
+        pendingLabel="Deleting..."
+        isPending={isPending}
+        error={deleteError}
+        onConfirm={handleDelete}
+      />
     </div>
   );
 }

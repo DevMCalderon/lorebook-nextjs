@@ -9,6 +9,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import {
   buildEntryTree,
   getAncestorIds,
+  getDescendantIds,
   type EntryListItem,
 } from "@/lib/entry-tree";
 
@@ -140,6 +141,7 @@ export function EntryList({ entries, currentEntryId }: Props) {
                 <EntryRow
                   node={entry}
                   isCurrent={entry.id === currentEntryId}
+                  descendantCount={getDescendantIds(entries, entry.id).size}
                 />
               </li>
             );

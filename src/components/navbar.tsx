@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { BookOpenText, Clapperboard } from "lucide-react";
+import { BookOpenText, Clapperboard, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 
@@ -26,6 +26,18 @@ export function Navbar() {
               <Link href="/scenes">
                 <Clapperboard className="size-4" />
                 Scenes
+              </Link>
+            }
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            nativeButton={false}
+            className="text-base"
+            render={
+              <Link href="/trash">
+                <Trash2 className="size-4" />
+                Trash
               </Link>
             }
           />

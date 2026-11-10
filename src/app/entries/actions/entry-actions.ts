@@ -5,13 +5,17 @@ import { getDescendantIds, type EntryListItem } from "@/lib/entry-tree";
 import { prisma } from "@/lib/prisma";
 import type { Block } from "@blocknote/core";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { maybeSnapshot } from "./version-actions";
 
 export type EntryListRow = EntryListItem;
 
+const entryIdSchema = z.string().min(1);
+
 // Trae TODAS las fichas, solo lo necesario para la lista (no el content completo, para que sea rápido)
 export async function getEntries() {
   return prisma.entry.findMany({
+    where: { deletedAt: null },
     select: {
       id: true,
       name: true,
@@ -25,7 +29,9 @@ export async function getEntries() {
 
 // Trae UNA ficha completa, con su content, para abrirla en el editor
 export async function getEntry(id: string) {
-  return prisma.entry.findUnique({ where: { id } });
+  return prisma.entry.findFirst({
+    where: { id: entryIdSchema.parse(id), deletedAt: null },
+  });
 }
 
 // Crea una ficha nueva
@@ -38,8 +44,8 @@ export async function createEntry(
   const resolvedParentId = parentId || null;
 
   if (resolvedParentId) {
-    const parent = await prisma.entry.findUnique({
-      where: { id: resolvedParentId },
+    const parent = await prisma.entry.findFirst({
+      where: { id: resolvedParentId, deletedAt: null },
       select: { id: true },
     });
     if (!parent) {
@@ -65,11 +71,14 @@ export async function createEntry(
 export async function updateEntry(id: string, name: string, content: Block[]) {
   const plainText = blocksToPlainText(content);
 
-  // Antes de sobrescribir, guarda una foto de cómo estaba (si ya pasó suficiente tiempo)
-  const current = await prisma.entry.findUnique({ where: { id } });
-  if (current) {
-    await maybeSnapshot(id, current.name, current.content);
-  }
+  // Antes de sobrescribir, guarda una foto de cómo estaba (si ya pasó suficiente tiempo).
+  // Si la entry ya está en la papelera, no la tocamos.
+  const current = await prisma.entry.findFirst({
+    where: { id, deletedAt: null },
+  });
+  if (!current) return;
+
+  await maybeSnapshot(id, current.name, current.content);
 
   await prisma.entry.update({
     where: { id },
@@ -89,8 +98,8 @@ export async function setEntryParent(id: string, parentId: string | null) {
     return { ok: false as const, error: "An entry cannot be its own parent." };
   }
 
-  const entry = await prisma.entry.findUnique({
-    where: { id },
+  const entry = await prisma.entry.findFirst({
+    where: { id, deletedAt: null },
     select: { id: true },
   });
   if (!entry) {
@@ -98,8 +107,8 @@ export async function setEntryParent(id: string, parentId: string | null) {
   }
 
   if (parentId) {
-    const parent = await prisma.entry.findUnique({
-      where: { id: parentId },
+    const parent = await prisma.entry.findFirst({
+      where: { id: parentId, deletedAt: null },
       select: { id: true },
     });
     if (!parent) {
@@ -124,4 +133,27 @@ export async function setEntryParent(id: string, parentId: string | null) {
   revalidatePath("/");
   revalidatePath(`/entries/${id}`);
   return { ok: true as const };
+}
+
+// Borrado lógico: la fila sigue en la base de datos para poder restaurarla
+// desde la papelera. Toda la rama comparte deletedBatchId = id del origen.
+export async function deleteEntry(id: string) {
+  const entryId = entryIdSchema.parse(id);
+  const entries = await getEntries();
+  const entry = entries.find((item) => item.id === entryId);
+
+  if (!entry) {
+    return { ok: false as const, error: "Entry not found." };
+  }
+
+  const deletedIds = [entryId, ...getDescendantIds(entries, entryId)];
+
+  await prisma.entry.updateMany({
+    where: { id: { in: deletedIds }, deletedAt: null },
+    data: { deletedAt: new Date(), deletedBatchId: entryId },
+  });
+
+  revalidatePath("/");
+  revalidatePath("/trash");
+  return { ok: true as const, deletedIds };
 }

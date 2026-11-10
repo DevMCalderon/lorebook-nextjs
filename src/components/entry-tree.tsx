@@ -17,6 +17,13 @@ type Props = {
   ancestorIds?: Set<string>;
 };
 
+function countDescendants(node: EntryTreeNode): number {
+  return node.children.reduce(
+    (total, child) => total + 1 + countDescendants(child),
+    0,
+  );
+}
+
 function EntryTreeNodeRow({
   node,
   depth,
@@ -30,6 +37,7 @@ function EntryTreeNodeRow({
 }) {
   const hasChildren = node.children.length > 0;
   const isCurrent = node.id === currentEntryId;
+  const descendantCount = countDescendants(node);
 
   if (!hasChildren) {
     return (
@@ -38,7 +46,11 @@ function EntryTreeNodeRow({
         style={{ paddingLeft: depth * 16 }}
       >
         <span className="size-4" aria-hidden="true" />
-        <EntryRow node={node} isCurrent={isCurrent} />
+        <EntryRow
+          node={node}
+          isCurrent={isCurrent}
+          descendantCount={descendantCount}
+        />
       </div>
     );
   }
@@ -55,7 +67,11 @@ function EntryTreeNodeRow({
         >
           <ChevronRight className="size-4 transition-transform group-data-panel-open/trigger:rotate-90" />
         </CollapsibleTrigger>
-        <EntryRow node={node} isCurrent={isCurrent} />
+        <EntryRow
+          node={node}
+          isCurrent={isCurrent}
+          descendantCount={descendantCount}
+        />
       </div>
       <CollapsibleContent>
         <EntryTree
