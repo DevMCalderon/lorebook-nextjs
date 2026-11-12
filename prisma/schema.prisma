@@ -58,6 +58,8 @@ model Scene {
 
 model Fragment {
   id           String   @id @default(cuid())
+  title        String   @default("")
+  content      Json     @default("[]")
   textFragment String   @db.VarChar(10000)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt

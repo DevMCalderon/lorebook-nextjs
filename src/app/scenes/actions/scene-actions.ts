@@ -1,6 +1,25 @@
 "use server";
 
+import { getFragmentPlainText } from "@/lib/fragments";
 import { prisma } from "@/lib/prisma";
+import type { Block } from "@blocknote/core";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+
+const sceneIdSchema = z.string().min(1);
+const fragmentIdSchema = z.string().min(1);
+const nameSchema = z.string().trim().max(200);
+const fragmentTitleSchema = z.string().trim().max(200);
+
+function normalizeSceneName(name: string): string {
+  const result = nameSchema.safeParse(name);
+  return result.success && result.data.length > 0 ? result.data : "Untitled";
+}
+
+function normalizeFragmentTitle(title: string): string {
+  const result = fragmentTitleSchema.safeParse(title);
+  return result.success ? result.data : "";
+}
 
 export type SceneListItem = {
   id: string;
@@ -8,6 +27,12 @@ export type SceneListItem = {
   entryName: string | null;
   fragmentCount: number;
   updatedAt: Date;
+};
+
+export type FragmentData = {
+  id: string;
+  title: string;
+  content: Block[];
 };
 
 // Trae todas las scenes con solo lo necesario para el listado, sin cargar el
@@ -39,4 +64,92 @@ export async function getScenes(): Promise<SceneListItem[]> {
     fragmentCount: scene._count.fragments,
     updatedAt: scene.updatedAt,
   }));
+}
+
+export async function createScene(name: string): Promise<string> {
+  const scene = await prisma.scene.create({
+    data: { name: normalizeSceneName(name) },
+    select: { id: true },
+  });
+
+  revalidatePath("/scenes");
+  return scene.id;
+}
+
+export async function updateSceneName(id: string, name: string): Promise<void> {
+  const sceneId = sceneIdSchema.parse(id);
+
+  await prisma.scene.update({
+    where: { id: sceneId },
+    data: { name: normalizeSceneName(name) },
+  });
+
+  revalidatePath("/scenes");
+}
+
+export async function createFragment(sceneId: string): Promise<FragmentData> {
+  const id = sceneIdSchema.parse(sceneId);
+  const scene = await prisma.scene.findUnique({
+    where: { id },
+    select: { id: true },
+  });
+
+  if (!scene) {
+    throw new Error("Scene not found.");
+  }
+
+  const [fragment] = await prisma.$transaction([
+    prisma.fragment.create({
+      data: {
+        sceneId: id,
+        title: "",
+        content: [],
+        textFragment: "",
+      },
+      select: {
+        id: true,
+        title: true,
+        content: true,
+      },
+    }),
+    prisma.scene.update({
+      where: { id },
+      data: { updatedAt: new Date() },
+    }),
+  ]);
+
+  revalidatePath("/scenes");
+
+  return {
+    id: fragment.id,
+    title: fragment.title,
+    content: fragment.content as Block[],
+  };
+}
+
+export async function updateFragment(
+  id: string,
+  title: string,
+  content: Block[],
+): Promise<void> {
+  const fragmentId = fragmentIdSchema.parse(id);
+
+  const fragment = await prisma.fragment.update({
+    where: { id: fragmentId },
+    data: {
+      title: normalizeFragmentTitle(title),
+      content: content as object,
+      textFragment: getFragmentPlainText(content),
+    },
+    select: { sceneId: true },
+  });
+
+  if (fragment.sceneId) {
+    await prisma.scene.update({
+      where: { id: fragment.sceneId },
+      data: { updatedAt: new Date() },
+    });
+  }
+
+  revalidatePath("/scenes");
 }

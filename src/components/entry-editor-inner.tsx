@@ -6,21 +6,13 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import {
-  useCreateBlockNote,
-  useEditorChange,
-  useEditorSelectionChange,
-} from "@blocknote/react";
-import { BlockNoteView } from "@blocknote/mantine";
-import type { Block, BlockNoteEditor } from "@blocknote/core";
-import "@blocknote/core/fonts/inter.css";
-import "@blocknote/mantine/style.css";
+import type { Block } from "@blocknote/core";
 import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
-import "./entry-editor.css";
-import { entryEditorSchema } from "./entry-editor-schema";
+import { AppBlockNoteView } from "@/components/blocknote/app-blocknote-view";
+import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";
 import {
   createEntry,
   setEntryParent,
@@ -35,17 +27,8 @@ import { BackLink } from "@/components/back-link";
 import { EntryExplorerPanel } from "@/components/entry-explorer-panel";
 import { EntryExplorerSheet } from "@/components/entry-explorer-sheet";
 import { EntryMinimap } from "@/components/entry-minimap";
+import { useDebouncedSave, type SaveStatus } from "@/hooks/use-debounced-save";
 import type { EntryListItem } from "@/lib/entry-tree";
-import {
-  addHeadingPrefixesToBlocks,
-  collectBlockStates,
-  containsPrefixedHeadingHtml,
-  getHeadingPrefix,
-  getInlineContentText,
-  removeDuplicatedHeadingPrefix,
-  withHeadingPrefix,
-  type BlockState,
-} from "@/lib/heading-prefix";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import {
@@ -75,9 +58,6 @@ type Props = {
   entries?: EntryListItem[];
 };
 
-type SaveStatus = "idle" | "unsaved" | "saving" | "saved";
-
-const SAVE_DELAY_MS = 1500;
 const DOUBLE_TAP_DELAY_MS = 300;
 const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)"; // breakpoint lg de Tailwind
 
@@ -119,86 +99,6 @@ const SAVE_STATUS_DISPLAY: Record<
 
 const SAVE_STATUSES = Object.keys(SAVE_STATUS_DISPLAY) as SaveStatus[];
 
-function normalizeChangedHeadings(
-  editor: BlockNoteEditor,
-  previousStates: Map<string, BlockState>,
-): Map<string, BlockState> {
-  const currentStates = collectBlockStates(editor.document);
-
-  for (const [blockId, currentState] of currentStates) {
-    if (currentState.type !== "heading") continue;
-
-    const previousState = previousStates.get(blockId);
-    const isNewHeading = previousState?.type !== "heading";
-    const levelChanged =
-      previousState?.type === "heading" &&
-      previousState.level !== currentState.level;
-
-    if (!isNewHeading && !levelChanged) continue;
-
-    const block = editor.getBlock(blockId);
-    if (!block || block.type !== "heading") continue;
-
-    const blockWithPrefix = withHeadingPrefix(block);
-    if (blockWithPrefix.content !== block.content) {
-      editor.updateBlock(block, { content: blockWithPrefix.content });
-    }
-  }
-
-  return collectBlockStates(editor.document);
-}
-
-function getActiveTextBlock(editor: BlockNoteEditor): Block | undefined {
-  try {
-    return editor.getTextCursorPosition().block;
-  } catch {
-    // BlockNote lanza un error si la selección no está dentro de un bloque de texto.
-    return undefined;
-  }
-}
-
-function adjustHeadingCursor(editor: BlockNoteEditor) {
-  if (!editor.isFocused()) return;
-
-  const activeBlock = getActiveTextBlock(editor);
-  if (!activeBlock || activeBlock.type !== "heading") return;
-
-  const text = getInlineContentText(activeBlock.content);
-  if (text !== getHeadingPrefix(activeBlock.props.level)) return;
-
-  // Si el cursor está al inicio de un encabezado que solo tiene el prefijo
-  // (por ejemplo, al crearlo con el menú "/"), lo movemos detrás del prefijo.
-  // Las selecciones no colapsadas se dejan intactas para poder borrarlo.
-  const selection = window.getSelection();
-  const editorElement = editor.domElement;
-  if (
-    !selection ||
-    !selection.isCollapsed ||
-    selection.anchorOffset !== 0 ||
-    !editorElement ||
-    !selection.anchorNode ||
-    !editorElement.contains(selection.anchorNode)
-  ) {
-    return;
-  }
-
-  editor.setTextCursorPosition(activeBlock, "end");
-}
-
-function fixCopiedHeadingMarkdown(event: React.ClipboardEvent<HTMLDivElement>) {
-  const clipboardData = event.clipboardData;
-  if (!clipboardData) return;
-
-  const html = clipboardData.getData("text/html");
-  if (!containsPrefixedHeadingHtml(html)) return;
-
-  const plainText = clipboardData.getData("text/plain");
-  const fixedPlainText = removeDuplicatedHeadingPrefix(plainText);
-  if (fixedPlainText !== plainText) {
-    clipboardData.setData("text/plain", fixedPlainText);
-  }
-}
-
 export function EntryEditorInner({
   entryId,
   initialName,
@@ -209,7 +109,6 @@ export function EntryEditorInner({
 }: Props) {
   const router = useRouter();
   const [name, setName] = useState(initialName ?? "");
-  const [status, setStatus] = useState<SaveStatus>("idle");
   const isDesktop = useIsDesktop();
   const [isEditingOnMobile, setIsEditingOnMobile] = useState(
     () => !entryId || entriesCreatedInThisSession.has(entryId),
@@ -226,43 +125,23 @@ export function EntryEditorInner({
   // En móvil el estado no afecta al Sheet, que mantiene su propio control.
   const [isExplorerOpen, setIsExplorerOpen] = useState(true);
 
-  // Las entries guardadas antes de este cambio no llevan el prefijo "# " en el
-  // texto, así que las normalizamos una vez al crear el editor.
-  const [normalizedInitialContent] = useState(() =>
-    initialContent && initialContent.length > 0
-      ? addHeadingPrefixesToBlocks(initialContent)
-      : undefined,
-  );
-
   // Guardamos el id en una "caja" que no se resetea entre renders,
   // porque puede cambiar (de "sin id" a "con id") sin que React vuelva a montar el componente.
   const currentIdRef = useRef(entryId);
   const nameRef = useRef(initialName ?? "");
   const parentIdRef = useRef<string | null>(initialParentId);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const previousBlockStatesRef = useRef<Map<string, BlockState> | null>(null);
+  const contentRef = useRef<Block[]>(initialContent ?? []);
   const lastContentTapRef = useRef(0);
+  const isMountedRef = useRef(true);
 
-  const editor = useCreateBlockNote({
-    schema: entryEditorSchema,
-    initialContent: normalizedInitialContent,
-    pasteHandler: ({ event, defaultPasteHandler }) => {
-      const html = event.clipboardData?.getData("text/html");
-      if (html && containsPrefixedHeadingHtml(html)) {
-        return defaultPasteHandler({ prioritizeMarkdownOverHTML: false });
-      }
-
-      return defaultPasteHandler();
-    },
-  });
-
-  if (previousBlockStatesRef.current === null) {
-    previousBlockStatesRef.current = collectBlockStates(editor.document);
-  }
+  useEffect(() => {
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const performSave = useCallback(async () => {
-    setStatus("saving");
-    const content = editor.document;
+    const content = contentRef.current;
     const currentName = nameRef.current; // <- lee siempre el valor más reciente
 
     if (currentIdRef.current) {
@@ -275,44 +154,25 @@ export function EntryEditorInner({
       );
       currentIdRef.current = newId;
       entriesCreatedInThisSession.add(newId);
-      setSavedEntryId(newId); // <- hace que aparezca el botón de historial
-      router.replace(`/entries/${newId}`);
+
+      // Si la entry se creó mientras el usuario navegaba fuera, no lo
+      // devolvemos al editor: el contenido ya quedó guardado.
+      if (isMountedRef.current) {
+        setSavedEntryId(newId); // <- hace que aparezca el botón de historial
+        router.replace(`/entries/${newId}`);
+      }
     }
+  }, [router]);
 
-    setStatus("saved");
-  }, [editor, router]);
+  const { status, scheduleSave } = useDebouncedSave(performSave);
 
-  const scheduleSave = useCallback(() => {
-    setStatus("unsaved");
-
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-
-    timeoutRef.current = setTimeout(() => {
-      void performSave();
-    }, SAVE_DELAY_MS);
-  }, [performSave]);
-
-  // Se dispara cada vez que cambia el contenido del editor (escribir, borrar, formatear...)
-  // Deshacer y rehacer también cuentan como cambios, así que activan el autoguardado.
-  useEditorChange(() => {
-    const previousStates = previousBlockStatesRef.current;
-    if (previousStates) {
-      previousBlockStatesRef.current = normalizeChangedHeadings(
-        editor,
-        previousStates,
-      );
-    }
-
-    adjustHeadingCursor(editor);
-    scheduleSave();
-  }, editor);
-
-  // Algunos comandos (como el menú "/") mueven el cursor al inicio del bloque
-  // después de convertirlo en encabezado. Corregimos la posición también en
-  // esos cambios de selección.
-  useEditorSelectionChange(() => {
-    adjustHeadingCursor(editor);
-  }, editor);
+  const editor = useAppBlockNoteEditor({
+    initialContent,
+    onChange: (currentEditor) => {
+      contentRef.current = currentEditor.document;
+      scheduleSave();
+    },
+  });
 
   async function handleParentChange(nextParentId: string | null) {
     const previous = parentIdRef.current;
@@ -556,14 +416,7 @@ export function EntryEditorInner({
         onClick={handleContentTap}
       >
         <Container className="max-w-4xl! mt-0">
-          <BlockNoteView
-            editor={editor}
-            editable={isEditing}
-            data-entry-editor
-            className="w-full text-left"
-            onCopy={fixCopiedHeadingMarkdown}
-            onCut={fixCopiedHeadingMarkdown}
-          />
+          <AppBlockNoteView editor={editor} editable={isEditing} />
         </Container>
       </div>
 

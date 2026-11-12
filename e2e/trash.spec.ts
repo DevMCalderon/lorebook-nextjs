@@ -70,6 +70,15 @@ test("a branch can be moved to trash, restored and deleted forever", async ({
     page.getByRole("button", { name: `Actions for ${parentName}` }),
   ).toBeVisible({ timeout: 15_000 });
 
+  // Los hijos empiezan plegados: los abrimos para comprobar que la rama
+  // existe antes de moverla a la papelera.
+  await page
+    .getByRole("button", { name: `Toggle children of ${parentName}` })
+    .click();
+  await expect(
+    page.getByRole("button", { name: `Actions for ${childName}` }),
+  ).toBeVisible();
+
   await moveToTrash(page, parentName);
 
   // Toda la rama desaparece del inicio.
@@ -96,6 +105,9 @@ test("a branch can be moved to trash, restored and deleted forever", async ({
   await expect(
     page.getByRole("button", { name: `Actions for ${parentName}` }),
   ).toBeVisible();
+  await page
+    .getByRole("button", { name: `Toggle children of ${parentName}` })
+    .click();
   await expect(
     page.getByRole("button", { name: `Actions for ${childName}` }),
   ).toBeVisible();

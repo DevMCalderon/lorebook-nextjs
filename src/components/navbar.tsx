@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { BookOpenText, Clapperboard, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { cn } from "@/lib/utils";
 
 export function Navbar() {
   return (
@@ -17,30 +18,26 @@ export function Navbar() {
           Lorebook
         </Link>
         <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            nativeButton={false}
-            className="text-base"
-            render={
-              <Link href="/scenes">
-                <Clapperboard className="size-4" />
-                Scenes
-              </Link>
-            }
-          />
-          <Button
-            variant="ghost"
-            size="sm"
-            nativeButton={false}
-            className="text-base"
-            render={
-              <Link href="/trash">
-                <Trash2 className="size-4" />
-                Trash
-              </Link>
-            }
-          />
+          <Link
+            href="/scenes"
+            className={cn(
+              buttonVariants({ variant: "ghost", size: "sm" }),
+              "text-base",
+            )}
+          >
+            <Clapperboard className="size-4" />
+            Scenes
+          </Link>
+          <Link
+            href="/trash"
+            className={cn(
+              buttonVariants({ variant: "ghost", size: "sm" }),
+              "text-base",
+            )}
+          >
+            <Trash2 className="size-4" />
+            Trash
+          </Link>
           <ThemeToggle />
         </div>
       </div>

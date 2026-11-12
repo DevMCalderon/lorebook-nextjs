@@ -88,6 +88,12 @@
   }
 }
 
+/* Los fragments viven dentro de una tarjeta del diálogo, así que necesitan
+   menos margen lateral que el editor de una entry. */
+[data-entry-editor][data-fragment-editor] .bn-editor {
+  padding-inline: 12px;
+}
+
 /* ---------- Heading colors and weights ----------
    One rule per level, so each color and weight can be tuned on its own.
    Level 1 is BlockNote's default level, so its blocks may not carry a
