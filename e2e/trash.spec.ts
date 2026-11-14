@@ -90,7 +90,7 @@ test("a branch can be moved to trash, restored and deleted forever", async ({
   ).toHaveCount(0);
 
   // La papelera muestra la entry raíz y las sub-entries del mismo lote.
-  await page.getByRole("link", { name: "Trash" }).click();
+  await page.getByRole("link", { name: "Trash", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Trash" })).toBeVisible();
 
   const trashItem = page.getByRole("listitem").filter({ hasText: parentName });
@@ -114,7 +114,7 @@ test("a branch can be moved to trash, restored and deleted forever", async ({
 
   // Borrar de nuevo y eliminar definitivamente desde la papelera.
   await moveToTrash(page, parentName);
-  await page.getByRole("link", { name: "Trash" }).click();
+  await page.getByRole("link", { name: "Trash", exact: true }).click();
 
   const trashItemAgain = page
     .getByRole("listitem")

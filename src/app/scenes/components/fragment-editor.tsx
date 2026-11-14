@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useEffect,
   useImperativeHandle,
   useRef,
   useState,
@@ -16,7 +17,10 @@ import { AppBlockNoteView } from "@/components/blocknote/app-blocknote-view";
 import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { useDebouncedSave } from "@/hooks/use-debounced-save";
+import {
+  useDebouncedSave,
+  type SaveStatus,
+} from "@/hooks/use-debounced-save";
 
 export type FragmentEditorHandle = {
   flush: () => Promise<void>;
@@ -25,20 +29,36 @@ export type FragmentEditorHandle = {
 type Props = {
   fragment: FragmentData;
   onError: (message: string | null) => void;
+  onStatusChange?: (status: SaveStatus) => void;
   ref?: Ref<FragmentEditorHandle>;
 };
 
-export function FragmentEditor({ fragment, onError, ref }: Props) {
+export function FragmentEditor({
+  fragment,
+  onError,
+  onStatusChange,
+  ref,
+}: Props) {
   const [title, setTitle] = useState(fragment.title);
   const titleRef = useRef(fragment.title);
   const contentRef = useRef<Block[]>(fragment.content);
 
-  const { scheduleSave, flush } = useDebouncedSave(
+  const { status, scheduleSave, flush } = useDebouncedSave(
     async () => {
       await updateFragment(fragment.id, titleRef.current, contentRef.current);
     },
     { onError: () => onError("Could not save the fragment.") },
   );
+
+  const onStatusChangeRef = useRef(onStatusChange);
+
+  useEffect(() => {
+    onStatusChangeRef.current = onStatusChange;
+  });
+
+  useEffect(() => {
+    onStatusChangeRef.current?.(status);
+  }, [status]);
 
   useImperativeHandle(ref, () => ({ flush }), [flush]);
 

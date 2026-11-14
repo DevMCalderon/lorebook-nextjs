@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { GuardedLink } from "@/components/navigation-guard";
 import { useState, useTransition } from "react";
 import {
   Copy,
@@ -85,7 +85,7 @@ export function EntryRow({
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
-      <Link
+      <GuardedLink
         href={`/entries/${node.id}`}
         className="min-w-0 flex-1"
         aria-current={isCurrent ? "page" : undefined}
@@ -100,7 +100,7 @@ export function EntryRow({
             <span className="truncate font-normal">{node.name}</span>
           </div>
         </Card>
-      </Link>
+      </GuardedLink>
       <Button
         variant="ghost"
         size="icon"
@@ -109,9 +109,9 @@ export function EntryRow({
         title={`Add child of ${node.name}`}
         aria-label={`Add child of ${node.name}`}
         render={
-          <Link href={`/entries/new?parentId=${node.id}`}>
+          <GuardedLink href={`/entries/new?parentId=${node.id}`}>
             <FilePlusCorner className="size-4" />
-          </Link>
+          </GuardedLink>
         }
       />
       <DropdownMenu>

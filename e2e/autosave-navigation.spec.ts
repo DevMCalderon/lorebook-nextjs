@@ -1,0 +1,275 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "@playwright/test";
+import { Client } from "pg";
+
+const sceneContent = [
+  {
+    id: randomUUID(),
+    type: "paragraph",
+    props: {
+      backgroundColor: "default",
+      textColor: "default",
+      textAlignment: "left",
+    },
+    content: [{ type: "text", text: "Initial fragment text", styles: {} }],
+    children: [],
+  },
+];
+
+const entryContent = [
+  {
+    id: randomUUID(),
+    type: "paragraph",
+    props: {
+      backgroundColor: "default",
+      textColor: "default",
+      textAlignment: "left",
+    },
+    content: [{ type: "text", text: "Initial entry text", styles: {} }],
+    children: [],
+  },
+];
+
+let database: Client | undefined;
+
+test.beforeAll(async () => {
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  database = client;
+});
+
+test.afterAll(async () => {
+  await database?.end();
+});
+
+async function createSceneFixture(name: string): Promise<string> {
+  if (!database) throw new Error("Database is not connected.");
+
+  const sceneId = randomUUID();
+
+  await database.query(
+    `INSERT INTO "scenes" ("id", "name", "createdAt", "updatedAt")
+     VALUES ($1, $2, NOW(), NOW())`,
+    [sceneId, name],
+  );
+
+  await database.query(
+    `INSERT INTO "fragments" ("id", "title", "content", "textFragment", "createdAt", "updatedAt", "sceneId")
+     VALUES ($1, $2, $3::jsonb, $4, NOW(), NOW(), $5)`,
+    [
+      randomUUID(),
+      "Initial fragment",
+      JSON.stringify(sceneContent),
+      "Initial fragment text",
+      sceneId,
+    ],
+  );
+
+  return sceneId;
+}
+
+async function createEntryFixture(name: string): Promise<string> {
+  if (!database) throw new Error("Database is not connected.");
+
+  const entryId = randomUUID();
+
+  await database.query(
+    `INSERT INTO "Entry" ("id", "name", "type", "content", "plainText", "updatedAt", "parentId")
+     VALUES ($1, $2, $3, $4::jsonb, $5, NOW(), $6)`,
+    [
+      entryId,
+      name,
+      "character",
+      JSON.stringify(entryContent),
+      "Initial entry text",
+      null,
+    ],
+  );
+
+  return entryId;
+}
+
+async function openScene(page: import("@playwright/test").Page, name: string) {
+  await page.goto("/scenes");
+  await page
+    .getByRole("listitem")
+    .filter({ hasText: name })
+    .getByRole("link")
+    .click();
+  await expect(page).toHaveURL(/\/scenes\/[^/]+$/);
+}
+
+test("scene saves before navigating from the navbar and shows save status", async ({
+  page,
+}) => {
+  const sceneName = `E2E guard navbar ${Date.now()}`;
+  const sceneId = await createSceneFixture(sceneName);
+  const savedName = `${sceneName} saved`;
+  const finalName = `${sceneName} navbar`;
+
+  try {
+    await openScene(page, sceneName);
+
+    const nameInput = page.getByRole("textbox", { name: "Scene name" });
+    const status = page.getByRole("status");
+
+    await nameInput.fill(savedName);
+    await expect(status).toHaveAttribute("data-save-status", "unsaved");
+    await expect(status).toHaveAttribute("data-save-status", "saved", {
+      timeout: 10_000,
+    });
+
+    // Editamos y navegamos de inmediato, sin esperar al debounce.
+    await nameInput.fill(finalName);
+    await page.getByRole("link", { name: "Scenes" }).click();
+
+    await expect(page).toHaveURL(/\/scenes$/);
+    await expect(
+      page.getByRole("listitem").filter({ hasText: finalName }),
+    ).toBeVisible();
+
+    const sceneResult = await database?.query(
+      `SELECT "name" FROM "scenes" WHERE "id" = $1`,
+      [sceneId],
+    );
+    expect(sceneResult?.rows[0].name).toBe(finalName);
+  } finally {
+    await database?.query(`DELETE FROM "scenes" WHERE "id" = $1`, [sceneId]);
+  }
+});
+
+test("scene saves before going back in browser history", async ({ page }) => {
+  const sceneName = `E2E guard history ${Date.now()}`;
+  const sceneId = await createSceneFixture(sceneName);
+  const finalName = `${sceneName} history`;
+
+  try {
+    await openScene(page, sceneName);
+
+    const nameInput = page.getByRole("textbox", { name: "Scene name" });
+    await nameInput.fill(finalName);
+
+    await page.goBack();
+
+    await expect(page).toHaveURL(/\/scenes$/);
+    await expect(
+      page.getByRole("listitem").filter({ hasText: finalName }),
+    ).toBeVisible();
+
+    const sceneResult = await database?.query(
+      `SELECT "name" FROM "scenes" WHERE "id" = $1`,
+      [sceneId],
+    );
+    expect(sceneResult?.rows[0].name).toBe(finalName);
+  } finally {
+    await database?.query(`DELETE FROM "scenes" WHERE "id" = $1`, [sceneId]);
+  }
+});
+
+test("reload warns before discarding pending scene changes", async ({
+  page,
+}) => {
+  const sceneName = `E2E guard reload ${Date.now()}`;
+  const sceneId = await createSceneFixture(sceneName);
+  const finalName = `${sceneName} reloaded`;
+
+  try {
+    await openScene(page, sceneName);
+
+    const nameInput = page.getByRole("textbox", { name: "Scene name" });
+    const status = page.getByRole("status");
+    await nameInput.fill(finalName);
+
+    // El navegador no permite esperar un guardado asíncrono durante unload.
+    // Lo que sí garantizamos es el aviso nativo antes de descartar cambios.
+    const dialogPromise = page.waitForEvent("dialog");
+    const reloadPromise = page.reload({ timeout: 5_000 }).catch(() => null);
+    const dialog = await dialogPromise;
+
+    expect(dialog.type()).toBe("beforeunload");
+    await dialog.dismiss();
+    await reloadPromise;
+
+    await expect(page).toHaveURL(/\/scenes\/[^/]+$/);
+    await expect(nameInput).toHaveValue(finalName);
+
+    // Si se cancela la recarga, el autosave normal termina y la recarga
+    // posterior ya encuentra los datos guardados.
+    await expect(status).toHaveAttribute("data-save-status", "saved", {
+      timeout: 10_000,
+    });
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "Scene name" })).toHaveValue(
+      finalName,
+    );
+
+    const sceneResult = await database?.query(
+      `SELECT "name" FROM "scenes" WHERE "id" = $1`,
+      [sceneId],
+    );
+    expect(sceneResult?.rows[0].name).toBe(finalName);
+  } finally {
+    await database?.query(`DELETE FROM "scenes" WHERE "id" = $1`, [sceneId]);
+  }
+});
+
+test("entry saves before navigating from the navbar", async ({ page }) => {
+  const entryName = `E2E guard entry ${Date.now()}`;
+  const entryId = await createEntryFixture(entryName);
+  const finalName = `${entryName} saved`;
+
+  try {
+    await page.goto(`/entries/${entryId}`);
+
+    const nameInput = page.locator('input[title="Document title"]');
+    await expect(nameInput).toHaveValue(entryName);
+
+    await nameInput.fill(finalName);
+    await page.getByRole("link", { name: "Scenes" }).click();
+
+    await expect(page).toHaveURL(/\/scenes$/);
+
+    const entryResult = await database?.query(
+      `SELECT "name" FROM "Entry" WHERE "id" = $1`,
+      [entryId],
+    );
+    expect(entryResult?.rows[0].name).toBe(finalName);
+  } finally {
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+  }
+});
+
+test("a new entry is created before navigating away", async ({ page }) => {
+  const entryName = `E2E guard new entry ${Date.now()}`;
+
+  try {
+    await page.goto("/entries/new");
+
+    const nameInput = page.locator('input[title="Document title"]');
+    await nameInput.fill(entryName);
+
+    const editor = page.locator(".bn-editor");
+    await editor.click();
+    await page.keyboard.type("Draft text");
+
+    await page.getByRole("link", { name: "Scenes" }).click();
+
+    await expect(page).toHaveURL(/\/scenes$/);
+
+    const entryResult = await database?.query(
+      `SELECT "id", "plainText" FROM "Entry" WHERE "name" = $1`,
+      [entryName],
+    );
+    expect(entryResult?.rowCount).toBe(1);
+    expect(entryResult?.rows[0].plainText).toContain("Draft text");
+
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [
+      entryResult?.rows[0].id,
+    ]);
+  } catch (error) {
+    await database?.query(`DELETE FROM "Entry" WHERE "name" = $1`, [
+      entryName,
+    ]);
+    throw error;
+  }
+});

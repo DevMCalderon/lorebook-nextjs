@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { GuardedLink } from "@/components/navigation-guard";
 import type { ReactNode } from "react";
 import { FilePlusCorner, FileText, FileUser, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -33,9 +33,9 @@ export function EntryExplorer({
             nativeButton={false}
             className="button"
             render={
-              <Link href="/entries/new">
+              <GuardedLink href="/entries/new">
                 <Plus className="size-4" />
-              </Link>
+              </GuardedLink>
             }
           />
           {headerAction}

@@ -8,9 +8,18 @@ import {
   updateSceneName,
   type FragmentData,
 } from "@/app/scenes/actions/scene-actions";
+import { useRegisterNavigationGuard } from "@/components/navigation-guard";
+import { SaveStatusIndicator } from "@/components/save-status-indicator";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useDebouncedSave } from "@/hooks/use-debounced-save";
+import {
+  useDebouncedSave,
+  type SaveStatus,
+} from "@/hooks/use-debounced-save";
+import {
+  combineSaveStatuses,
+  hasPendingSave,
+} from "@/lib/save-status";
 import {
   FragmentEditor,
   type FragmentEditorHandle,
@@ -31,6 +40,9 @@ export function SceneEditorInner({
   const [name, setName] = useState(initialName);
   const [fragments, setFragments] =
     useState<FragmentData[]>(initialFragments);
+  const [fragmentStatuses, setFragmentStatuses] = useState<
+    Record<string, SaveStatus>
+  >({});
   const [isCreatingFragment, setIsCreatingFragment] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,9 +54,12 @@ export function SceneEditorInner({
     await updateSceneName(sceneId, nameRef.current);
   }
 
-  const { scheduleSave, flush } = useDebouncedSave(saveSceneName, {
-    onError: () => setError("Could not save the scene."),
-  });
+  const { status: nameStatus, scheduleSave, flush } = useDebouncedSave(
+    saveSceneName,
+    {
+      onError: () => setError("Could not save the scene."),
+    },
+  );
 
   function registerFragmentFlush(
     id: string,
@@ -90,6 +105,25 @@ export function SceneEditorInner({
     ]);
   }
 
+  function handleFragmentStatusChange(id: string, nextStatus: SaveStatus) {
+    setFragmentStatuses((current) =>
+      current[id] === nextStatus
+        ? current
+        : { ...current, [id]: nextStatus },
+    );
+  }
+
+  const saveStatus = combineSaveStatuses([
+    nameStatus,
+    ...fragments.map((fragment) => fragmentStatuses[fragment.id] ?? "idle"),
+  ]);
+
+  useRegisterNavigationGuard({
+    isDirty: hasPendingSave(saveStatus),
+    flush: flushAll,
+    onError: setError,
+  });
+
   async function handleBack() {
     if (isNavigating) return;
 
@@ -127,6 +161,7 @@ export function SceneEditorInner({
           <Clapperboard className="size-4" />
           Scene
         </h1>
+        <SaveStatusIndicator status={saveStatus} className="ml-auto" />
       </div>
 
       <div className="mt-3">
@@ -170,6 +205,9 @@ export function SceneEditorInner({
                 ref={(handle) => registerFragmentFlush(fragment.id, handle)}
                 fragment={fragment}
                 onError={setError}
+                onStatusChange={(status) =>
+                  handleFragmentStatusChange(fragment.id, status)
+                }
               />
             ))
           )}

@@ -9,7 +9,6 @@ import {
 import type { Block } from "@blocknote/core";
 import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 
 import { AppBlockNoteView } from "@/components/blocknote/app-blocknote-view";
 import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";
@@ -27,8 +26,14 @@ import { BackLink } from "@/components/back-link";
 import { EntryExplorerPanel } from "@/components/entry-explorer-panel";
 import { EntryExplorerSheet } from "@/components/entry-explorer-sheet";
 import { EntryMinimap } from "@/components/entry-minimap";
-import { useDebouncedSave, type SaveStatus } from "@/hooks/use-debounced-save";
+import {
+  GuardedLink,
+  useRegisterNavigationGuard,
+} from "@/components/navigation-guard";
+import { SaveStatusIndicator } from "@/components/save-status-indicator";
+import { useDebouncedSave } from "@/hooks/use-debounced-save";
 import type { EntryListItem } from "@/lib/entry-tree";
+import { hasPendingSave } from "@/lib/save-status";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import {
@@ -36,15 +41,10 @@ import {
   ChevronUp,
   Eye,
   EllipsisVertical,
-  LoaderCircle,
-  MessageCircleMore,
   Pencil,
   Redo2,
   RotateCcwClock,
-  SaveCheck,
-  SaveOff,
   Undo2,
-  type LucideIcon,
 } from "lucide-react";
 import Container from "./container";
 import MenuSeparator from "./menu-separator";
@@ -85,20 +85,6 @@ function useIsDesktop() {
   );
 }
 
-// Ícono y texto de cada estado de guardado. Se dibujan todos a la vez (solo uno visible)
-// para que el área del estado siempre mida lo mismo y la barra no se mueva.
-const SAVE_STATUS_DISPLAY: Record<
-  SaveStatus,
-  { Icon: LucideIcon; label: string }
-> = {
-  idle: { Icon: MessageCircleMore, label: "No new changes" },
-  unsaved: { Icon: SaveOff, label: "Unsaved changes" },
-  saving: { Icon: LoaderCircle, label: "Saving..." },
-  saved: { Icon: SaveCheck, label: "Saved" },
-};
-
-const SAVE_STATUSES = Object.keys(SAVE_STATUS_DISPLAY) as SaveStatus[];
-
 export function EntryEditorInner({
   entryId,
   initialName,
@@ -116,6 +102,7 @@ export function EntryEditorInner({
   const isEditing = isDesktop || isEditingOnMobile;
   const [parentId, setParentId] = useState<string | null>(initialParentId);
   const [parentError, setParentError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Estado con el id, solo para dibujar en pantalla (por ejemplo, mostrar el botón de historial).
   // Empieza con el id que llega por props (undefined si la ficha es nueva).
@@ -133,6 +120,9 @@ export function EntryEditorInner({
   const contentRef = useRef<Block[]>(initialContent ?? []);
   const lastContentTapRef = useRef(0);
   const isMountedRef = useRef(true);
+  // Durante un guardado explícito de navegación no queremos redirigir la
+  // pestaña a la ficha recién creada: el usuario ya eligió otro destino.
+  const skipCreateRedirectRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -159,17 +149,35 @@ export function EntryEditorInner({
       // devolvemos al editor: el contenido ya quedó guardado.
       if (isMountedRef.current) {
         setSavedEntryId(newId); // <- hace que aparezca el botón de historial
-        router.replace(`/entries/${newId}`);
+        if (!skipCreateRedirectRef.current) {
+          router.replace(`/entries/${newId}`);
+        }
       }
     }
   }, [router]);
 
-  const { status, scheduleSave } = useDebouncedSave(performSave);
+  const { status, scheduleSave, flush } = useDebouncedSave(performSave);
+
+  const flushForNavigation = useCallback(async () => {
+    skipCreateRedirectRef.current = true;
+    try {
+      await flush();
+    } finally {
+      skipCreateRedirectRef.current = false;
+    }
+  }, [flush]);
+
+  useRegisterNavigationGuard({
+    isDirty: hasPendingSave(status),
+    flush: flushForNavigation,
+    onError: setSaveError,
+  });
 
   const editor = useAppBlockNoteEditor({
     initialContent,
     onChange: (currentEditor) => {
       contentRef.current = currentEditor.document;
+      setSaveError(null);
       scheduleSave();
     },
   });
@@ -194,6 +202,7 @@ export function EntryEditorInner({
     const value = e.target.value;
     setName(value); // actualiza lo que se VE en pantalla
     nameRef.current = value; // actualiza lo que se GUARDA (al instante, sin esperar)
+    setSaveError(null);
     scheduleSave();
   }
 
@@ -328,28 +337,7 @@ export function EntryEditorInner({
             {/* Display more options */}
             <EllipsisVertical className="size-4 mx-1.5" />
 
-            {/* Estado de guardado: todos los estados ocupan la misma celda de la grilla y
-            solo el activo es visible, así el ancho siempre es el del texto más largo.
-            En móvil solo se ve el ícono; el texto sigue disponible para lectores de pantalla. */}
-            <div
-              role="status"
-              className="grid items-center whitespace-nowrap text-sm opacity-70 mx-1.5"
-            >
-              {SAVE_STATUSES.map((saveStatus) => {
-                const { Icon, label } = SAVE_STATUS_DISPLAY[saveStatus];
-                const isActive = saveStatus === status;
-
-                return (
-                  <div
-                    key={saveStatus}
-                    className={`col-start-1 row-start-1 flex gap-2 text-foreground ${isActive ? "" : "invisible"}`}
-                  >
-                    <Icon className="size-4" />
-                    <span className="sr-only sm:not-sr-only">{label}</span>
-                  </div>
-                );
-              })}
-            </div>
+            <SaveStatusIndicator status={status} className="mx-1.5" />
 
             {/* history versions */}
             {savedEntryId ? (
@@ -361,9 +349,9 @@ export function EntryEditorInner({
                 aria-label="Version history"
                 className="button"
                 render={
-                  <Link href={`/entries/${savedEntryId}/history`}>
+                  <GuardedLink href={`/entries/${savedEntryId}/history`}>
                     <RotateCcwClock className="size-6" />
-                  </Link>
+                  </GuardedLink>
                 }
               ></Button>
             ) : (
@@ -406,6 +394,12 @@ export function EntryEditorInner({
           </div>
         </div>
       </div>
+
+      {saveError ? (
+        <p role="alert" className="px-4 text-sm text-destructive">
+          {saveError}
+        </p>
+      ) : null}
 
       <div
         className={cn(

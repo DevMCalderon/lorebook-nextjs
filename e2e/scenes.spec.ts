@@ -157,8 +157,8 @@ test("opens a scene from the list and persists its edits after navigating and re
     .locator("[data-fragment-editor] .bn-editor")
     .first();
   await fragmentEditor.click();
-  await page.keyboard.press("End");
-  await page.keyboard.type(" edited");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("Updated fragment text");
 
   // Back guarda lo pendiente antes de navegar.
   await page.getByRole("button", { name: "Back" }).click();
@@ -189,7 +189,7 @@ test("opens a scene from the list and persists its edits after navigating and re
   ).toHaveValue("Detail fragment edited");
   await expect(
     page.locator("[data-fragment-editor] .bn-editor"),
-  ).toContainText("Original fragment text edited");
+  ).toContainText("Updated fragment text");
 
   const sceneResult = await database?.query(
     `SELECT "id" FROM "scenes" WHERE "name" = $1`,
@@ -206,6 +206,6 @@ test("opens a scene from the list and persists its edits after navigating and re
   expect(fragmentsResult?.rowCount).toBe(1);
   expect(fragmentsResult?.rows[0].title).toBe("Detail fragment edited");
   expect(fragmentsResult?.rows[0].textFragment).toContain(
-    "Original fragment text edited",
+    "Updated fragment text",
   );
 });

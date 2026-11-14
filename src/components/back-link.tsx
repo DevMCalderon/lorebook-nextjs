@@ -1,5 +1,5 @@
-import Link from "next/link";
 import type { MouseEventHandler } from "react";
+import { GuardedLink } from "@/components/navigation-guard";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
@@ -26,10 +26,10 @@ export function BackLink({
       aria-label="Back"
       className={cn("text-sm md:text-base", className)}
       render={
-        <Link href={href} onClick={onClick}>
-          <X className="size-6"/>
+        <GuardedLink href={href} onClick={onClick}>
+          <X className="size-6" />
           {label}
-        </Link>
+        </GuardedLink>
       }
     ></Button>
   );
