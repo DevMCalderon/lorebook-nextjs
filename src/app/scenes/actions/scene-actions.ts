@@ -35,6 +35,12 @@ export type FragmentData = {
   content: Block[];
 };
 
+export type SceneDetail = {
+  id: string;
+  name: string;
+  fragments: FragmentData[];
+};
+
 // Trae todas las scenes con solo lo necesario para el listado, sin cargar el
 // texto completo de sus fragments.
 export async function getScenes(): Promise<SceneListItem[]> {
@@ -64,6 +70,41 @@ export async function getScenes(): Promise<SceneListItem[]> {
     fragmentCount: scene._count.fragments,
     updatedAt: scene.updatedAt,
   }));
+}
+
+// Trae una scene completa para abrirla en el editor. Los fragments van del más
+// reciente al más antiguo, igual que en el diálogo de creación.
+export async function getScene(id: string): Promise<SceneDetail | null> {
+  const result = sceneIdSchema.safeParse(id);
+  if (!result.success) return null;
+
+  const scene = await prisma.scene.findUnique({
+    where: { id: result.data },
+    select: {
+      id: true,
+      name: true,
+      fragments: {
+        select: {
+          id: true,
+          title: true,
+          content: true,
+        },
+        orderBy: { createdAt: "desc" },
+      },
+    },
+  });
+
+  if (!scene) return null;
+
+  return {
+    id: scene.id,
+    name: scene.name,
+    fragments: scene.fragments.map((fragment) => ({
+      id: fragment.id,
+      title: fragment.title,
+      content: fragment.content as Block[],
+    })),
+  };
 }
 
 export async function createScene(name: string): Promise<string> {
