@@ -181,3 +181,22 @@ Reglas:
 - No borres ni debilites pruebas para que pasen.
 - No dupliques lógica que ya existe en `src/lib/` o en otra feature: reutilízala.
 - No dejes código muerto, `console.log` ni comentarios de depuración.
+
+## Auditoría final obligatoria
+
+Antes de finalizar, realiza una auditoría breve de tu implementación.
+
+Reporta exclusivamente:
+
+1. **Resultado:** qué funcionalidad quedó implementada.
+2. **Verificación:** qué pruebas ejecutaste y sus resultados reales.
+3. **Riesgos:** errores, limitaciones o comportamientos que no verificaste.
+4. **Impacto:** funcionalidades existentes que modificaste o podrían verse afectadas.
+5. **Acciones pendientes:** comandos o tareas que debo ejecutar.
+6. **Git:** archivos modificados y si los cambios están sin commit.
+
+No afirmes que algo funciona si no lo verificaste.
+No ocultes errores ni advertencias.
+Separa claramente lo comprobado de lo supuesto.
+
+Mantén la respuesta breve, comprensible y orientada a decisiones.
