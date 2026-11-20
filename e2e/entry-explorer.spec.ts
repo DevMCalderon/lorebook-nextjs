@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { Client } from "pg";
 
 // El indicador de desarrollo de Next.js se dibuja en la esquina inferior
 // izquierda y tapa los botones flotantes del explorador.
@@ -53,4 +55,66 @@ test("mobile keeps the floating button and the entry explorer Sheet", async ({
 
   await openButton.click();
   await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test.describe("content search", function () {
+  const uniqueToken = `content-search-${Date.now()}`;
+  const entryName = `E2E content search ${uniqueToken}`;
+  const entryId = randomUUID();
+  const searchTerm = `warm cafe ${uniqueToken}`;
+  const plainText = `The old sailor drank a warm café ${uniqueToken} every morning.`;
+
+  let database: Client | undefined;
+
+  test.beforeAll(async function () {
+    const client = new Client({ connectionString: process.env.DATABASE_URL });
+    await client.connect();
+    database = client;
+
+    await client.query(
+      `INSERT INTO "Entry" ("id", "name", "type", "content", "plainText", "updatedAt")
+       VALUES ($1, $2, $3, $4::jsonb, $5, NOW())`,
+      [entryId, entryName, "character", JSON.stringify([]), plainText],
+    );
+  });
+
+  test.afterAll(async function () {
+    if (!database) {
+      return;
+    }
+
+    try {
+      await database.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+    } finally {
+      await database.end();
+    }
+  });
+
+  test("finds an entry by its content and highlights the snippet", async function ({
+    page,
+  }) {
+    await page.goto("/");
+    await hideNextDevTools(page);
+
+    await page
+      .getByRole("searchbox", {
+        name: "Search entries by name, type or content",
+      })
+      .fill(searchTerm);
+
+    const contentSection = page.getByRole("region", { name: "In content" });
+    await expect(contentSection).toBeVisible({ timeout: 15000 });
+
+    await expect(
+      contentSection.getByText(entryName, { exact: true }),
+    ).toBeVisible();
+
+    await expect(
+      contentSection.locator("strong", {
+        hasText: `warm café ${uniqueToken}`,
+      }),
+    ).toBeVisible();
+
+    await expect(contentSection).toContainText("old sailor");
+  });
 });

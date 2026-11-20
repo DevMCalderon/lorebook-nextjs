@@ -2,6 +2,12 @@
 
 import { blocksToPlainText } from "@/lib/blocks";
 import { getDescendantIds, type EntryListItem } from "@/lib/entry-tree";
+import {
+  buildSnippet,
+  CONTENT_SEARCH_LIMIT,
+  normalizeSearchTerm,
+  type EntrySearchSnippet,
+} from "@/lib/entry-search";
 import { prisma } from "@/lib/prisma";
 import type { Block } from "@blocknote/core";
 import { revalidatePath } from "next/cache";
@@ -10,7 +16,17 @@ import { maybeSnapshot } from "./version-actions";
 
 export type EntryListRow = EntryListItem;
 
+export type EntryContentMatch = {
+  id: string;
+  name: string;
+  type: string;
+  parentId: string | null;
+  updatedAt: Date;
+  snippet: EntrySearchSnippet;
+};
+
 const entryIdSchema = z.string().min(1);
+const contentSearchTermSchema = z.string().trim().min(1).max(100);
 
 // Trae TODAS las fichas, solo lo necesario para la lista (no el content completo, para que sea rápido)
 export async function getEntries() {
@@ -32,6 +48,67 @@ export async function getEntry(id: string) {
   return prisma.entry.findFirst({
     where: { id: entryIdSchema.parse(id), deletedAt: null },
   });
+}
+
+type ContentSearchRow = {
+  id: string;
+  name: string;
+  type: string;
+  parentId: string | null;
+  updatedAt: Date;
+  plainText: string;
+};
+
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
+// Busca en el plainText de todas las entries. Postgres no ignora acentos con
+// `contains`, así que normalizamos ambos lados con translate + lower.
+export async function searchEntriesByContent(term: string) {
+  const parsedTerm = contentSearchTermSchema.safeParse(term);
+  if (!parsedTerm.success) {
+    return { matches: [] as EntryContentMatch[], hasMore: false };
+  }
+
+  const normalizedTerm = normalizeSearchTerm(parsedTerm.data);
+  if (!normalizedTerm) {
+    return { matches: [] as EntryContentMatch[], hasMore: false };
+  }
+
+  const rows = await prisma.$queryRaw<ContentSearchRow[]>`
+    SELECT "id", "name", "type", "parentId", "updatedAt", "plainText"
+    FROM "Entry"
+    WHERE "deletedAt" IS NULL
+      AND lower(
+        translate(
+          "plainText",
+          'áàäâãåÁÀÄÂÃÅéèëêÉÈËÊíìïîÍÌÏÎóòöôõÓÒÖÔÕúùüûÚÙÜÛñÑçÇ',
+          'aaaaaaAAAAAAeeeeEEEEiiiiIIIIoooooOOOOOuuuuUUUUnNcC'
+        )
+      ) LIKE ${`%${escapeLikePattern(normalizedTerm)}%`}
+    ORDER BY "updatedAt" DESC
+    LIMIT ${CONTENT_SEARCH_LIMIT + 1}
+  `;
+
+  const matches = rows
+    .map((row) => {
+      const snippet = buildSnippet(row.plainText, normalizedTerm);
+      if (!snippet) return null;
+
+      return {
+        id: row.id,
+        name: row.name,
+        type: row.type,
+        parentId: row.parentId,
+        updatedAt: row.updatedAt,
+        snippet,
+      };
+    })
+    .filter((match): match is EntryContentMatch => match !== null)
+    .slice(0, CONTENT_SEARCH_LIMIT);
+
+  return { matches, hasMore: rows.length > CONTENT_SEARCH_LIMIT };
 }
 
 // Crea una ficha nueva

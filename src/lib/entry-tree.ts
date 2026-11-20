@@ -75,6 +75,26 @@ export function getDescendantIds(
   return descendants;
 }
 
+export function getAncestorNames(
+  entry: Pick<EntryListItem, "id" | "parentId">,
+  entriesById: Map<string, EntryListItem>,
+): string[] {
+  const names: string[] = [];
+  const visited = new Set<string>([entry.id]);
+  let parentId = entry.parentId;
+
+  while (parentId && !visited.has(parentId)) {
+    const parent = entriesById.get(parentId);
+    if (!parent) break;
+
+    visited.add(parent.id);
+    names.unshift(parent.name);
+    parentId = parent.parentId;
+  }
+
+  return names;
+}
+
 export function getAncestorIds(
   entries: EntryListItem[],
   entryId: string,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   getAncestorIds,
+  getAncestorNames,
   getDescendantIds,
   type EntryListItem,
 } from "./entry-tree";
@@ -14,6 +15,36 @@ function makeEntry(id: string, parentId: string | null = null): EntryListItem {
     updatedAt: new Date(0),
   };
 }
+
+describe("getAncestorNames", function () {
+  it("returns ancestor names from the root down to the parent", function () {
+    const entries = [
+      makeEntry("root"),
+      makeEntry("child", "root"),
+      makeEntry("grandchild", "child"),
+    ];
+    const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
+
+    expect(getAncestorNames(entries[2], entriesById)).toEqual([
+      "root",
+      "child",
+    ]);
+  });
+
+  it("returns an empty array for a root entry", function () {
+    const entries = [makeEntry("root")];
+    const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
+
+    expect(getAncestorNames(entries[0], entriesById)).toEqual([]);
+  });
+
+  it("stops when the parent chain has a cycle", function () {
+    const entries = [makeEntry("a", "b"), makeEntry("b", "a")];
+    const entriesById = new Map(entries.map((entry) => [entry.id, entry]));
+
+    expect(getAncestorNames(entries[0], entriesById)).toEqual(["b"]);
+  });
+});
 
 describe("getAncestorIds", function () {
   it("returns every ancestor up to the root", function () {
