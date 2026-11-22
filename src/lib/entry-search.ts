@@ -4,6 +4,11 @@ export type EntrySearchSnippet = {
   after: string;
 };
 
+export type TextMatch = {
+  start: number;
+  end: number;
+};
+
 // El servidor no devuelve el plainText completo: solo un fragmento por resultado.
 export const CONTENT_SEARCH_LIMIT = 30;
 
@@ -89,4 +94,29 @@ export function buildSnippet(
     match: collapseWhitespace(plainText.slice(originalStart, originalEnd)),
     after: `${after}${windowEnd < plainText.length ? "…" : ""}`,
   };
+}
+
+// Devuelve todas las coincidencias sin solapar, con índices del texto original.
+export function findTextMatches(text: string, term: string): TextMatch[] {
+  const normalizedTerm = normalizeSearchTerm(term);
+  if (!normalizedTerm) return [];
+
+  const { text: normalizedText, originalIndexes } =
+    buildNormalizedIndex(text);
+  const matches: TextMatch[] = [];
+  let searchFrom = 0;
+
+  while (searchFrom <= normalizedText.length - normalizedTerm.length) {
+    const matchStart = normalizedText.indexOf(normalizedTerm, searchFrom);
+    if (matchStart === -1) break;
+
+    const matchEnd = matchStart + normalizedTerm.length;
+    matches.push({
+      start: originalIndexes[matchStart],
+      end: originalIndexes[matchEnd - 1] + 1,
+    });
+    searchFrom = matchEnd;
+  }
+
+  return matches;
 }

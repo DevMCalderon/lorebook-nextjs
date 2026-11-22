@@ -25,6 +25,7 @@ import {
 import { BackLink } from "@/components/back-link";
 import { EntryExplorerPanel } from "@/components/entry-explorer-panel";
 import { EntryExplorerSheet } from "@/components/entry-explorer-sheet";
+import { EntryFindBar } from "@/components/entry-find-bar";
 import { EntryMinimap } from "@/components/entry-minimap";
 import {
   GuardedLink,
@@ -44,6 +45,7 @@ import {
   Pencil,
   Redo2,
   RotateCcwClock,
+  Search,
   Undo2,
 } from "lucide-react";
 import Container from "./container";
@@ -111,6 +113,8 @@ export function EntryEditorInner({
   // El explorador de escritorio se muestra abierto al entrar a una entry.
   // En móvil el estado no afecta al Sheet, que mantiene su propio control.
   const [isExplorerOpen, setIsExplorerOpen] = useState(true);
+  const [isFindOpen, setIsFindOpen] = useState(false);
+  const [findFocusRequest, setFindFocusRequest] = useState(0);
 
   // Guardamos el id en una "caja" que no se resetea entre renders,
   // porque puede cambiar (de "sin id" a "con id") sin que React vuelva a montar el componente.
@@ -213,6 +217,31 @@ export function EntryEditorInner({
     if (!name) return;
     document.title = `${name} - Lorebook`;
   }, [name]);
+
+  // Ctrl/Cmd+F abre el buscador de la entry en lugar del buscador del navegador.
+  useEffect(() => {
+    function handleFindShortcut(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== "f"
+      ) {
+        return;
+      }
+
+      // No abrimos el buscador por encima de un diálogo visible.
+      const openDialog = document.querySelector('[role="dialog"]');
+      if (openDialog && openDialog.getClientRects().length > 0) return;
+
+      event.preventDefault();
+      setIsFindOpen(true);
+      // Si la barra ya estaba abierta, este cambio vuelve a enfocar el input.
+      setFindFocusRequest((request) => request + 1);
+    }
+
+    window.addEventListener("keydown", handleFindShortcut);
+    return () => window.removeEventListener("keydown", handleFindShortcut);
+  }, []);
 
   // Después de deshacer/rehacer devolvemos el foco al editor para seguir escribiendo.
   function handleUndo() {
@@ -330,6 +359,19 @@ export function EntryEditorInner({
               <Redo2 className="size-4" />
             </Button>
 
+            {/* Find in entry */}
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Find in entry"
+              title="Find in entry (Ctrl/Cmd+F)"
+              aria-pressed={isFindOpen}
+              className="button"
+              onClick={() => setIsFindOpen((isOpen) => !isOpen)}
+            >
+              <Search className="size-4" />
+            </Button>
+
             <MenuSeparator />
           </div>
 
@@ -393,6 +435,14 @@ export function EntryEditorInner({
             </div>
           </div>
         </div>
+
+        <EntryFindBar
+          editor={editor}
+          isOpen={isFindOpen}
+          editable={isEditing}
+          focusRequest={findFocusRequest}
+          onClose={() => setIsFindOpen(false)}
+        />
       </div>
 
       {saveError ? (

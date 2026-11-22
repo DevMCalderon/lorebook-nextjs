@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildSnippet, normalizeSearchTerm } from "./entry-search";
+import {
+  buildSnippet,
+  findTextMatches,
+  normalizeSearchTerm,
+} from "./entry-search";
 
 describe("normalizeSearchTerm", function () {
   it("lowercases, trims and removes diacritics", function () {
@@ -63,5 +67,39 @@ describe("buildSnippet", function () {
 
     expect(snippet?.match).toBe("café");
     expect(snippet?.after).toBe(" and later another café");
+  });
+});
+
+describe("findTextMatches", function () {
+  it("returns every non-overlapping match with original indexes", function () {
+    expect(findTextMatches("café and CAFE", "cafe")).toEqual([
+      { start: 0, end: 4 },
+      { start: 9, end: 13 },
+    ]);
+  });
+
+  it("does not return overlapping matches", function () {
+    expect(findTextMatches("aaaa", "aa")).toEqual([
+      { start: 0, end: 2 },
+      { start: 2, end: 4 },
+    ]);
+  });
+
+  it("returns no matches for an empty or missing term", function () {
+    expect(findTextMatches("hello", "   ")).toEqual([]);
+    expect(findTextMatches("hello", "world")).toEqual([]);
+  });
+
+  it("keeps original indexes when diacritics are normalized", function () {
+    expect(findTextMatches("Crème brûlée", "creme brulee")).toEqual([
+      { start: 0, end: 12 },
+    ]);
+  });
+
+  it("matches non-latin characters case-insensitively", function () {
+    expect(findTextMatches("Ægir ægir", "ægir")).toEqual([
+      { start: 0, end: 4 },
+      { start: 5, end: 9 },
+    ]);
   });
 });
