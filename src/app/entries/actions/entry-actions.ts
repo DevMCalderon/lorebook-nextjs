@@ -9,10 +9,11 @@ import {
   type EntrySearchSnippet,
 } from "@/lib/entry-search";
 import { prisma } from "@/lib/prisma";
+import { requireUserId } from "@/lib/require-user-id";
+import { maybeSnapshot } from "@/lib/version-snapshots";
 import type { Block } from "@blocknote/core";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { maybeSnapshot } from "./version-actions";
 
 export type EntryListRow = EntryListItem;
 
@@ -28,10 +29,11 @@ export type EntryContentMatch = {
 const entryIdSchema = z.string().min(1);
 const contentSearchTermSchema = z.string().trim().min(1).max(100);
 
-// Trae TODAS las fichas, solo lo necesario para la lista (no el content completo, para que sea rápido)
-export async function getEntries() {
+// Todas las consultas internas reciben el userId ya resuelto para no repetir
+// auth() dentro de una misma operación.
+async function findEntries(userId: string) {
   return prisma.entry.findMany({
-    where: { deletedAt: null },
+    where: { userId, deletedAt: null },
     select: {
       id: true,
       name: true,
@@ -43,10 +45,18 @@ export async function getEntries() {
   });
 }
 
+// Trae TODAS las fichas, solo lo necesario para la lista (no el content completo, para que sea rápido)
+export async function getEntries(): Promise<EntryListRow[]> {
+  const userId = await requireUserId();
+  return findEntries(userId);
+}
+
 // Trae UNA ficha completa, con su content, para abrirla en el editor
 export async function getEntry(id: string) {
+  const userId = await requireUserId();
+
   return prisma.entry.findFirst({
-    where: { id: entryIdSchema.parse(id), deletedAt: null },
+    where: { id: entryIdSchema.parse(id), userId, deletedAt: null },
   });
 }
 
@@ -66,6 +76,7 @@ function escapeLikePattern(value: string): string {
 // Busca en el plainText de todas las entries. Postgres no ignora acentos con
 // `contains`, así que normalizamos ambos lados con translate + lower.
 export async function searchEntriesByContent(term: string) {
+  const userId = await requireUserId();
   const parsedTerm = contentSearchTermSchema.safeParse(term);
   if (!parsedTerm.success) {
     return { matches: [] as EntryContentMatch[], hasMore: false };
@@ -79,7 +90,8 @@ export async function searchEntriesByContent(term: string) {
   const rows = await prisma.$queryRaw<ContentSearchRow[]>`
     SELECT "id", "name", "type", "parentId", "updatedAt", "plainText"
     FROM "Entry"
-    WHERE "deletedAt" IS NULL
+    WHERE "userId" = ${userId}
+      AND "deletedAt" IS NULL
       AND lower(
         translate(
           "plainText",
@@ -117,12 +129,13 @@ export async function createEntry(
   content: Block[],
   parentId?: string | null,
 ) {
+  const userId = await requireUserId();
   const plainText = blocksToPlainText(content);
   const resolvedParentId = parentId || null;
 
   if (resolvedParentId) {
     const parent = await prisma.entry.findFirst({
-      where: { id: resolvedParentId, deletedAt: null },
+      where: { id: resolvedParentId, userId, deletedAt: null },
       select: { id: true },
     });
     if (!parent) {
@@ -132,6 +145,7 @@ export async function createEntry(
 
   const entry = await prisma.entry.create({
     data: {
+      userId,
       name: name || "Untitled",
       type: "character",
       content: content as object,
@@ -146,19 +160,20 @@ export async function createEntry(
 
 // Actualiza una ficha que ya existe
 export async function updateEntry(id: string, name: string, content: Block[]) {
+  const userId = await requireUserId();
   const plainText = blocksToPlainText(content);
 
   // Antes de sobrescribir, guarda una foto de cómo estaba (si ya pasó suficiente tiempo).
-  // Si la entry ya está en la papelera, no la tocamos.
+  // Si la entry ya está en la papelera o es de otro usuario, no la tocamos.
   const current = await prisma.entry.findFirst({
-    where: { id, deletedAt: null },
+    where: { id, userId, deletedAt: null },
   });
   if (!current) return;
 
-  await maybeSnapshot(id, current.name, current.content);
+  await maybeSnapshot(id, userId, current.name, current.content);
 
-  await prisma.entry.update({
-    where: { id },
+  await prisma.entry.updateMany({
+    where: { id, userId },
     data: {
       name: name || "Untitled",
       content: content as object,
@@ -171,12 +186,14 @@ export async function updateEntry(id: string, name: string, content: Block[]) {
 }
 
 export async function setEntryParent(id: string, parentId: string | null) {
+  const userId = await requireUserId();
+
   if (parentId === id) {
     return { ok: false as const, error: "An entry cannot be its own parent." };
   }
 
   const entry = await prisma.entry.findFirst({
-    where: { id, deletedAt: null },
+    where: { id, userId, deletedAt: null },
     select: { id: true },
   });
   if (!entry) {
@@ -185,14 +202,14 @@ export async function setEntryParent(id: string, parentId: string | null) {
 
   if (parentId) {
     const parent = await prisma.entry.findFirst({
-      where: { id: parentId, deletedAt: null },
+      where: { id: parentId, userId, deletedAt: null },
       select: { id: true },
     });
     if (!parent) {
       return { ok: false as const, error: "Parent entry not found." };
     }
 
-    const entries = await getEntries();
+    const entries = await findEntries(userId);
     const descendants = getDescendantIds(entries, id);
     if (descendants.has(parentId)) {
       return {
@@ -202,8 +219,8 @@ export async function setEntryParent(id: string, parentId: string | null) {
     }
   }
 
-  await prisma.entry.update({
-    where: { id },
+  await prisma.entry.updateMany({
+    where: { id, userId },
     data: { parentId },
   });
 
@@ -215,8 +232,9 @@ export async function setEntryParent(id: string, parentId: string | null) {
 // Borrado lógico: la fila sigue en la base de datos para poder restaurarla
 // desde la papelera. Toda la rama comparte deletedBatchId = id del origen.
 export async function deleteEntry(id: string) {
+  const userId = await requireUserId();
   const entryId = entryIdSchema.parse(id);
-  const entries = await getEntries();
+  const entries = await findEntries(userId);
   const entry = entries.find((item) => item.id === entryId);
 
   if (!entry) {
@@ -226,7 +244,7 @@ export async function deleteEntry(id: string) {
   const deletedIds = [entryId, ...getDescendantIds(entries, entryId)];
 
   await prisma.entry.updateMany({
-    where: { id: { in: deletedIds }, deletedAt: null },
+    where: { id: { in: deletedIds }, userId, deletedAt: null },
     data: { deletedAt: new Date(), deletedBatchId: entryId },
   });
 

@@ -1,4 +1,4 @@
-import { purgeExpiredTrash } from "@/app/trash/actions/trash-actions";
+import { purgeExpiredTrash } from "@/lib/trash-purge";
 import { revalidatePath } from "next/cache";
 
 export const dynamic = "force-dynamic";

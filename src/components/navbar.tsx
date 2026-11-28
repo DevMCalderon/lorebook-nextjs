@@ -1,6 +1,7 @@
-import { BookOpenText, Clapperboard, Trash2 } from "lucide-react";
+import { signOut } from "@/auth";
+import { BookOpenText, Clapperboard, LogOut, Trash2 } from "lucide-react";
 import { GuardedLink } from "@/components/navigation-guard";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { cn } from "@/lib/utils";
 
@@ -38,6 +39,22 @@ export function Navbar() {
             <Trash2 className="size-4" />
             Trash
           </GuardedLink>
+          <form
+            action={async () => {
+              "use server";
+              await signOut({ redirectTo: "/signin" });
+            }}
+          >
+            <Button
+              type="submit"
+              variant="ghost"
+              size="sm"
+              className="text-base"
+            >
+              <LogOut className="size-4" />
+              Sign out
+            </Button>
+          </form>
           <ThemeToggle />
         </div>
       </div>

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { Client } from "pg";
+import { TEST_USER_A_ID } from "./test-users";
 
 // El indicador de desarrollo de Next.js se dibuja en la esquina inferior
 // izquierda y tapa los botones flotantes del explorador.
@@ -72,9 +73,16 @@ test.describe("content search", function () {
     database = client;
 
     await client.query(
-      `INSERT INTO "Entry" ("id", "name", "type", "content", "plainText", "updatedAt")
-       VALUES ($1, $2, $3, $4::jsonb, $5, NOW())`,
-      [entryId, entryName, "character", JSON.stringify([]), plainText],
+      `INSERT INTO "Entry" ("id", "userId", "name", "type", "content", "plainText", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, NOW())`,
+      [
+        entryId,
+        TEST_USER_A_ID,
+        entryName,
+        "character",
+        JSON.stringify([]),
+        plainText,
+      ],
     );
   });
 

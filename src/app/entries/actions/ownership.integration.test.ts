@@ -1,0 +1,180 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { prisma } from "@/lib/prisma";
+import {
+  createEntry,
+  deleteEntry,
+  getEntries,
+  getEntry,
+  searchEntriesByContent,
+  setEntryParent,
+  updateEntry,
+} from "./entry-actions";
+import {
+  createFragment,
+  createScene,
+  getScene,
+  updateFragment,
+  updateSceneName,
+} from "@/app/scenes/actions/scene-actions";
+import {
+  deleteBatchPermanently,
+  getTrashGroups,
+  restoreEntry,
+} from "@/app/trash/actions/trash-actions";
+import { getEntryVersions, restoreVersion } from "./version-actions";
+
+const authState = vi.hoisted(() => ({ userId: "" }));
+
+vi.mock("@/lib/require-user-id", () => ({
+  requireUserId: async () => authState.userId,
+}));
+
+vi.mock("next/cache", () => ({
+  revalidatePath: vi.fn(),
+}));
+
+const userAId = randomUUID();
+const userBId = randomUUID();
+
+let entryAId = "";
+let entryBId = "";
+let sceneAId = "";
+let sceneBId = "";
+let fragmentBId = "";
+let versionBId = "";
+
+function asUserA() {
+  authState.userId = userAId;
+}
+
+function asUserB() {
+  authState.userId = userBId;
+}
+
+beforeAll(async () => {
+  await prisma.user.createMany({
+    data: [
+      { id: userAId, email: `${userAId}@lorebook.test`, name: "Ownership A" },
+      { id: userBId, email: `${userBId}@lorebook.test`, name: "Ownership B" },
+    ],
+  });
+
+  asUserA();
+  entryAId = await createEntry("User A entry", []);
+  sceneAId = await createScene("User A scene");
+
+  asUserB();
+  entryBId = await createEntry("User B entry", []);
+  sceneBId = await createScene("User B scene");
+  fragmentBId = (await createFragment(sceneBId)).id;
+
+  const versionB = await prisma.entryVersion.create({
+    data: {
+      entryId: entryBId,
+      name: "User B old version",
+      content: [],
+    },
+  });
+  versionBId = versionB.id;
+
+  await prisma.entry.update({
+    where: { id: entryBId },
+    data: { plainText: "private text that only user B should find" },
+  });
+}, 60_000);
+
+afterAll(async () => {
+  await prisma.user.deleteMany({
+    where: { id: { in: [userAId, userBId] } },
+  });
+}, 60_000);
+
+describe("entry ownership", () => {
+  it("does not list or read another user's entries", async () => {
+    asUserA();
+
+    const entries = await getEntries();
+    expect(entries.map((entry) => entry.id)).toContain(entryAId);
+    expect(entries.map((entry) => entry.id)).not.toContain(entryBId);
+
+    await expect(getEntry(entryBId)).resolves.toBeNull();
+    await expect(searchEntriesByContent("private text")).resolves.toEqual({
+      matches: [],
+      hasMore: false,
+    });
+  });
+
+  it("does not update or reparent another user's entry", async () => {
+    asUserA();
+
+    await updateEntry(entryBId, "hacked by A", []);
+    await expect(setEntryParent(entryAId, entryBId)).resolves.toEqual({
+      ok: false,
+      error: "Parent entry not found.",
+    });
+
+    asUserB();
+    const entryB = await getEntry(entryBId);
+    expect(entryB?.name).toBe("User B entry");
+    expect(entryB?.parentId).toBeNull();
+  });
+
+  it("does not soft-delete or restore another user's entry", async () => {
+    asUserB();
+    await deleteEntry(entryBId);
+
+    asUserA();
+    await expect(deleteEntry(entryBId)).resolves.toEqual({
+      ok: false,
+      error: "Entry not found.",
+    });
+    await restoreEntry(entryBId);
+    await deleteBatchPermanently(entryBId);
+
+    asUserA();
+    const trashGroups = await getTrashGroups();
+    expect(trashGroups).toHaveLength(0);
+
+    asUserB();
+    await expect(getEntry(entryBId)).resolves.toBeNull();
+    await restoreEntry(entryBId);
+    await expect(getEntry(entryBId)).resolves.not.toBeNull();
+  });
+
+  it("does not restore a version from another user's entry", async () => {
+    asUserA();
+
+    await expect(getEntryVersions(entryBId)).resolves.toEqual([]);
+    await expect(restoreVersion(entryBId, versionBId)).rejects.toThrow(
+      "version not found",
+    );
+  });
+});
+
+describe("scene ownership", () => {
+  it("does not read or modify another user's scene", async () => {
+    asUserA();
+
+    await expect(getScene(sceneBId)).resolves.toBeNull();
+    await expect(updateSceneName(sceneBId, "hacked")).rejects.toThrow(
+      "Scene not found",
+    );
+    await expect(createFragment(sceneBId)).rejects.toThrow("Scene not found");
+
+    const sceneA = await getScene(sceneAId);
+    expect(sceneA?.name).toBe("User A scene");
+  });
+
+  it("does not modify another user's fragment", async () => {
+    asUserA();
+
+    await expect(
+      updateFragment(fragmentBId, "hacked", []),
+    ).rejects.toThrow("Fragment not found");
+
+    asUserB();
+    const sceneB = await getScene(sceneBId);
+    expect(sceneB?.fragments[0]?.title).toBe("");
+  });
+});

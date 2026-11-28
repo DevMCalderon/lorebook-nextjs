@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { Client } from "pg";
+import { TEST_USER_A_ID } from "./test-users";
 
 // El cliente generado por Prisma usa `import.meta`, que Playwright carga como CJS.
 // Para sembrar la base de pruebas usamos `pg` directamente.
@@ -19,9 +20,17 @@ async function insertEntry(
   entry: { id: string; name: string; parentId: string | null },
 ) {
   await client.query(
-    `INSERT INTO "Entry" ("id", "name", "type", "content", "plainText", "updatedAt", "parentId")
-     VALUES ($1, $2, $3, $4::jsonb, $5, NOW(), $6)`,
-    [entry.id, entry.name, "character", JSON.stringify([]), "", entry.parentId],
+    `INSERT INTO "Entry" ("id", "userId", "name", "type", "content", "plainText", "updatedAt", "parentId")
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, NOW(), $7)`,
+    [
+      entry.id,
+      TEST_USER_A_ID,
+      entry.name,
+      "character",
+      JSON.stringify([]),
+      "",
+      entry.parentId,
+    ],
   );
 }
 

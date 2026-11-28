@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { Client } from "pg";
+import { TEST_USER_A_ID } from "./test-users";
 
 const sceneContent = [
   {
@@ -48,9 +49,9 @@ async function createSceneFixture(name: string): Promise<string> {
   const sceneId = randomUUID();
 
   await database.query(
-    `INSERT INTO "scenes" ("id", "name", "createdAt", "updatedAt")
-     VALUES ($1, $2, NOW(), NOW())`,
-    [sceneId, name],
+    `INSERT INTO "scenes" ("id", "userId", "name", "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, NOW(), NOW())`,
+    [sceneId, TEST_USER_A_ID, name],
   );
 
   await database.query(
@@ -74,10 +75,11 @@ async function createEntryFixture(name: string): Promise<string> {
   const entryId = randomUUID();
 
   await database.query(
-    `INSERT INTO "Entry" ("id", "name", "type", "content", "plainText", "updatedAt", "parentId")
-     VALUES ($1, $2, $3, $4::jsonb, $5, NOW(), $6)`,
+    `INSERT INTO "Entry" ("id", "userId", "name", "type", "content", "plainText", "updatedAt", "parentId")
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, NOW(), $7)`,
     [
       entryId,
+      TEST_USER_A_ID,
       name,
       "character",
       JSON.stringify(entryContent),

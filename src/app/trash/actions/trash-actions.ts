@@ -1,35 +1,26 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { requireUserId } from "@/lib/require-user-id";
+import { buildTrashGroups, getSubtreeIds, type TrashedEntry } from "@/lib/trash";
 import {
-  buildTrashGroups,
-  getPermanentDeletionOrder,
-  getSubtreeIds,
-  TRASH_RETENTION_DAYS,
-  type TrashedEntry,
-} from "@/lib/trash";
+  deleteEntriesPermanently,
+  purgeExpiredTrashForUser,
+} from "@/lib/trash-purge";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 const batchIdSchema = z.string().min(1);
 
-// Postgres rechaza borrar un padre con hijos (onDelete: Restrict), así que
-// siempre se elimina de las hojas hacia la raíz.
-async function deletePermanently(
-  entries: { id: string; parentId: string | null }[],
-) {
-  for (const id of getPermanentDeletionOrder(entries)) {
-    await prisma.entry.delete({ where: { id } });
-  }
-}
-
 export async function getTrashGroups() {
+  const userId = await requireUserId();
+
   // Limpieza oportunista: si nadie ejecutó el cron (por ejemplo en local),
-  // abrir la papelera se encarga de purgar lo que ya cumplió 30 días.
-  await purgeExpiredTrash();
+  // abrir la papelera purga solo lo que ya cumplió 30 días para este usuario.
+  await purgeExpiredTrashForUser(userId);
 
   const entries = await prisma.entry.findMany({
-    where: { deletedAt: { not: null } },
+    where: { userId, deletedAt: { not: null } },
     select: {
       id: true,
       name: true,
@@ -48,10 +39,11 @@ export async function getTrashGroups() {
 }
 
 export async function restoreEntry(batchId: string) {
+  const userId = await requireUserId();
   const id = batchIdSchema.parse(batchId);
 
   await prisma.entry.updateMany({
-    where: { deletedBatchId: id },
+    where: { deletedBatchId: id, userId },
     data: { deletedAt: null, deletedBatchId: null },
   });
 
@@ -60,34 +52,20 @@ export async function restoreEntry(batchId: string) {
 }
 
 export async function deleteBatchPermanently(batchId: string) {
+  const userId = await requireUserId();
   const id = batchIdSchema.parse(batchId);
 
   // Incluimos también descendientes en papelera de otros lotes: si no, el
   // padre no se podría borrar porque un hijo suyo todavía lo referencia.
   const trashedEntries = await prisma.entry.findMany({
-    where: { deletedAt: { not: null } },
+    where: { userId, deletedAt: { not: null } },
     select: { id: true, parentId: true },
   });
   const subtreeIds = getSubtreeIds(trashedEntries, id);
 
-  await deletePermanently(
+  await deleteEntriesPermanently(
     trashedEntries.filter((entry) => subtreeIds.has(entry.id)),
+    userId,
   );
   revalidatePath("/trash");
-}
-
-export async function purgeExpiredTrash() {
-  const cutoff = new Date(
-    Date.now() - TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000,
-  );
-
-  const expired = await prisma.entry.findMany({
-    where: { deletedAt: { lt: cutoff } },
-    select: { id: true, parentId: true },
-  });
-
-  if (expired.length === 0) return 0;
-
-  await deletePermanently(expired);
-  return expired.length;
 }

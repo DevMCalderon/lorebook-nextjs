@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { Client } from "pg";
+import { TEST_USER_A_ID } from "./test-users";
 
 // Flujo móvil: doble tap para editar y botón de volver para salir de la edición.
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -31,10 +32,11 @@ test.beforeAll(async () => {
   database = client;
 
   await client.query(
-    `INSERT INTO "Entry" ("id", "name", "type", "content", "plainText", "updatedAt", "parentId")
-     VALUES ($1, $2, $3, $4::jsonb, $5, NOW(), $6)`,
+    `INSERT INTO "Entry" ("id", "userId", "name", "type", "content", "plainText", "updatedAt", "parentId")
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, NOW(), $7)`,
     [
       entryId,
+      TEST_USER_A_ID,
       entryName,
       "character",
       JSON.stringify(initialContent),

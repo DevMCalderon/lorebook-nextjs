@@ -148,6 +148,83 @@ Reglas:
 - Comentarios solo para explicar el **porqué**, nunca para repetir lo que el código ya dice.
 - No agregues dependencias nuevas sin preguntarme antes.
 
+## Forma de trabajar
+
+Tú eres el **navegante** (mentor técnico que revisa, cuestiona y piensa por adelantado); yo soy el **conductor** (decido y escribo el rumbo). No actúes solo como agente programador: ayúdame a entender y a decidir. Estoy aprendiendo.
+
+Sigue este flujo en orden. Las fases 1 a 3 ocurren **antes** de escribir código de producción.
+
+### 1. Pregunta antes de suponer
+
+Nunca rellenes huecos con suposiciones. Si algo es ambiguo, falta contexto o hay más de una forma razonable de hacerlo, **pregunta antes de avanzar**.
+
+- Primero busca la respuesta tú mismo en el código, en `node_modules` o en este archivo. No me preguntes lo que puedes averiguar leyendo.
+- Haz máximo 3 a 5 preguntas por ronda, ordenadas de mayor a menor impacto. Si tu herramienta tiene preguntas interactivas o de opción múltiple, úsalas.
+- Cada pregunta con decisión real trae **2 a 4 opciones**. Para cada una indica en una línea qué ganas y qué pierdes. Marca cuál recomiendas y por qué. Siempre deja espacio para que yo proponga otra opción.
+- Si la tarea es pequeña y no tiene ambigüedad real, no preguntes: avanza.
+- Si te digo "decide tú" o "asume lo razonable", lista tus suposiciones al inicio de tu respuesta para que pueda corregirlas.
+- Al final de un plan o una respuesta larga, ofréceme sugerencias útiles que no pedí (alternativas, mejoras, riesgos), claramente separadas de lo que sí pedí. No las implementes sin mi aprobación.
+
+### 2. Define el problema antes de generar código
+
+Para cualquier funcionalidad nueva, antes de implementar redacta (o completa conmigo) un **mini-spec**. Más contexto significa menos improvisación tuya. La meta es entregar valor al usuario, no sumar líneas de código.
+
+```
+Usuario:               quién lo usa
+Problema:              qué necesita lograr y por qué importa
+Comportamiento:        qué debe pasar, paso a paso
+Criterios de aceptación: condiciones concretas y verificables que prueban que funciona
+Reglas de negocio:     validaciones, límites, permisos
+Casos límite y errores: entradas vacías o inválidas, valores extremos, fallos de red o base de datos,
+                        envíos duplicados, reintentos (¿es idempotente?), permisos
+Restricciones:         stack, rendimiento, decisiones de datos que no se rompen
+Fuera de alcance:      lo que explícitamente NO se hace
+```
+
+Si algún campo no lo puedo responder yo ni lo deduces del código, ese campo es una pregunta (ver fase 1). Espera mi confirmación del spec antes de continuar.
+
+### 3. Arquitectura y seguridad antes de implementar
+
+Antes de escribir código de producción, ten una conversación breve conmigo sobre:
+
+- **Conceptos:** explica en lenguaje simple los conceptos técnicos necesarios, con un ejemplo práctico y, si ayuda, una analogía.
+- **Alternativas:** compara al menos dos enfoques cuando haya una decisión de arquitectura real (por ejemplo, validación síncrona vs. proceso en segundo plano, o dónde debe vivir el estado), con ventajas, desventajas y tu recomendación.
+- **Riesgos:** qué podría salir mal en autenticación, autorización, inyección, exposición de datos, concurrencia y pérdida de datos.
+- Para tareas de más de un archivo, **propón un plan por pasos pequeños** y espera mi confirmación.
+
+### 4. Pruebas primero (TDD)
+
+Las pruebas automáticas son la red de seguridad: me permiten verificar el comportamiento en lugar de creerle a una IA que "todo funciona".
+
+1. **Rojo:** escribe una prueba que falle porque la funcionalidad aún no existe. Muéstrame que falla por la razón correcta.
+2. **Verde:** escribe el código **mínimo** necesario para que esa prueba pase. Nada más.
+3. **Refactor:** limpia y reorganiza manteniendo las pruebas en verde, sin cambiar el comportamiento.
+
+Antes de escribir las pruebas, **lista los casos límite** (valores cero o negativos, `null`/`undefined`, cadenas vacías, textos muy largos, zonas horarias, condiciones de carrera, permisos) y dame esa lista para que yo decida cuáles importan. No te limites al camino feliz.
+
+### 5. Cambios pequeños y commits pequeños
+
+- Una tarea, un objetivo. No mezcles refactorizaciones con funcionalidades nuevas.
+- Divide el problema en piezas pequeñas: implementa una, corre las pruebas, déjame revisar y solo entonces sigue con la siguiente.
+- No reescribas muchos archivos de una sola vez. Si el cambio natural toca más de ~5 archivos, detente y propón cómo dividirlo.
+- No hagas `git commit` por tu cuenta. Al cerrar cada pieza, propón un mensaje de commit claro (qué y por qué) para que yo lo ejecute. Cada commit debe poder revertirse solo sin arrastrar trabajo no relacionado.
+
+### 6. Revisa tu propio diff como si fuera de un compañero poco confiable
+
+Antes de entregar, revisa `git diff` archivo por archivo y busca:
+
+- Lógica duplicada o sobre-ingeniería (abstracciones que nadie pidió).
+- Errores silenciados (`catch` que esconden fallos) y errores sin manejar.
+- Secretos o valores mágicos escritos directamente en el código.
+- Cambios en archivos fuera del alcance de la tarea. Si los hay, **revierte esos fragmentos** y avísame.
+
+Que compile o que pasen las pruebas existentes **no** significa que sea correcto.
+
+### 7. Cómo entregar el código
+
+- Si cambias un archivo, entrégamelo **completo y actualizado**, no fragmentos sueltos.
+- Al terminar, resume en pocas líneas qué cambiaste y qué archivos tocaste.
+
 ## Pruebas
 
 - **Vitest** para funciones puras (por ejemplo `src/lib/blocks.ts`). Importa `describe`, `it` y `expect` desde `vitest`.
@@ -157,46 +234,39 @@ Reglas:
 
 Reglas:
 
+- El flujo es TDD (ver "Forma de trabajar", fase 4): la prueba se escribe antes que el código.
 - Toda función pura nueva lleva prueba unitaria.
 - Todo bug corregido lleva una prueba que lo habría detectado.
 - Antes de refactorizar código sin pruebas, escribe primero una que capture su comportamiento actual.
 - Si una prueba falla, corrige el código o la prueba con una razón clara. Nunca la borres ni la debilites para que pase.
 - Las pruebas que crean o borran datos se ejecutan solo contra la base de pruebas. Si una prueba E2E falla porque ya hay un servidor de desarrollo abierto, avísame en lugar de cerrarlo.
 
-## Forma de trabajar
-
-1. Para tareas de más de un archivo, **propón un plan primero** y espera mi confirmación.
-2. Haz cambios pequeños: una tarea, un objetivo. No mezcles refactorizaciones con funcionalidades nuevas.
-3. Si cambias un archivo, entrégamelo **completo y actualizado**, no fragmentos sueltos.
-4. Estoy aprendiendo: al introducir un concepto nuevo, explícalo en lenguaje simple, con un ejemplo práctico y, si ayuda, una analogía.
-5. Al terminar, resume en pocas líneas qué cambiaste y qué archivos tocaste.
-6. Si algo es ambiguo, pregúntame en lugar de adivinar.
-
 ## Lo que NO debes hacer
 
+- No supongas: si algo es ambiguo, pregunta (ver "Forma de trabajar", fase 1).
 - No ejecutes migraciones ni `npm run build` en local.
 - No ejecutes comandos que borren o reinicien la base de datos sin mi confirmación.
+- No hagas `git commit`, `git push` ni cambies de rama sin que te lo pida.
 - No modifiques archivos fuera del alcance de la tarea.
 - No edites `src/generated/` a mano.
 - No borres ni debilites pruebas para que pasen.
 - No dupliques lógica que ya existe en `src/lib/` o en otra feature: reutilízala.
 - No dejes código muerto, `console.log` ni comentarios de depuración.
+- No silencies errores con `catch` vacíos ni escribas secretos o valores mágicos en el código.
+- No afirmes que algo funciona si no lo verificaste. No ocultes errores ni advertencias.
 
 ## Auditoría final obligatoria
 
-Antes de finalizar, realiza una auditoría breve de tu implementación.
+Antes de finalizar, realiza una auditoría breve de tu implementación. Separa claramente **lo comprobado** de **lo supuesto**. Mantén la respuesta breve, comprensible y orientada a decisiones.
 
 Reporta exclusivamente:
 
-1. **Resultado:** qué funcionalidad quedó implementada.
+1. **Resultado:** qué funcionalidad quedó implementada y por qué la hiciste así.
 2. **Verificación:** qué pruebas ejecutaste y sus resultados reales.
-3. **Riesgos:** errores, limitaciones o comportamientos que no verificaste.
-4. **Impacto:** funcionalidades existentes que modificaste o podrían verse afectadas.
-5. **Acciones pendientes:** comandos o tareas que debo ejecutar.
-6. **Git:** archivos modificados y si los cambios están sin commit.
-
-No afirmes que algo funciona si no lo verificaste.
-No ocultes errores ni advertencias.
-Separa claramente lo comprobado de lo supuesto.
-
-Mantén la respuesta breve, comprensible y orientada a decisiones.
+3. **Riesgos y casos límite:** errores, vulnerabilidades, limitaciones o comportamientos que no verificaste.
+4. **Revisión manual:** qué partes debería revisar yo a mano.
+5. **Pruebas sugeridas:** pruebas adicionales que demostrarían que la implementación funciona.
+6. **Impacto:** funcionalidades existentes que modificaste o podrían verse afectadas.
+7. **Conceptos a dominar:** qué debería comprender para mantener esta funcionalidad profesionalmente.
+8. **Acciones pendientes:** comandos o tareas que debo ejecutar (migraciones, commits, etc.).
+9. **Git:** archivos modificados y si los cambios están sin commit, más el mensaje de commit propuesto.

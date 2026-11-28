@@ -2,6 +2,7 @@
 
 import { getFragmentPlainText } from "@/lib/fragments";
 import { prisma } from "@/lib/prisma";
+import { requireUserId } from "@/lib/require-user-id";
 import type { Block } from "@blocknote/core";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -44,7 +45,9 @@ export type SceneDetail = {
 // Trae todas las scenes con solo lo necesario para el listado, sin cargar el
 // texto completo de sus fragments.
 export async function getScenes(): Promise<SceneListItem[]> {
+  const userId = await requireUserId();
   const scenes = await prisma.scene.findMany({
+    where: { userId },
     select: {
       id: true,
       name: true,
@@ -75,11 +78,12 @@ export async function getScenes(): Promise<SceneListItem[]> {
 // Trae una scene completa para abrirla en el editor. Los fragments van del más
 // reciente al más antiguo, igual que en el diálogo de creación.
 export async function getScene(id: string): Promise<SceneDetail | null> {
+  const userId = await requireUserId();
   const result = sceneIdSchema.safeParse(id);
   if (!result.success) return null;
 
-  const scene = await prisma.scene.findUnique({
-    where: { id: result.data },
+  const scene = await prisma.scene.findFirst({
+    where: { id: result.data, userId },
     select: {
       id: true,
       name: true,
@@ -108,8 +112,9 @@ export async function getScene(id: string): Promise<SceneDetail | null> {
 }
 
 export async function createScene(name: string): Promise<string> {
+  const userId = await requireUserId();
   const scene = await prisma.scene.create({
-    data: { name: normalizeSceneName(name) },
+    data: { name: normalizeSceneName(name), userId },
     select: { id: true },
   });
 
@@ -118,20 +123,26 @@ export async function createScene(name: string): Promise<string> {
 }
 
 export async function updateSceneName(id: string, name: string): Promise<void> {
+  const userId = await requireUserId();
   const sceneId = sceneIdSchema.parse(id);
 
-  await prisma.scene.update({
-    where: { id: sceneId },
+  const updated = await prisma.scene.updateMany({
+    where: { id: sceneId, userId },
     data: { name: normalizeSceneName(name) },
   });
+
+  if (updated.count === 0) {
+    throw new Error("Scene not found.");
+  }
 
   revalidatePath("/scenes");
 }
 
 export async function createFragment(sceneId: string): Promise<FragmentData> {
+  const userId = await requireUserId();
   const id = sceneIdSchema.parse(sceneId);
-  const scene = await prisma.scene.findUnique({
-    where: { id },
+  const scene = await prisma.scene.findFirst({
+    where: { id, userId },
     select: { id: true },
   });
 
@@ -153,8 +164,8 @@ export async function createFragment(sceneId: string): Promise<FragmentData> {
         content: true,
       },
     }),
-    prisma.scene.update({
-      where: { id },
+    prisma.scene.updateMany({
+      where: { id, userId },
       data: { updatedAt: new Date() },
     }),
   ]);
@@ -173,21 +184,34 @@ export async function updateFragment(
   title: string,
   content: Block[],
 ): Promise<void> {
+  const userId = await requireUserId();
   const fragmentId = fragmentIdSchema.parse(id);
 
-  const fragment = await prisma.fragment.update({
-    where: { id: fragmentId },
+  const fragment = await prisma.fragment.findFirst({
+    where: { id: fragmentId, scene: { userId } },
+    select: { sceneId: true },
+  });
+
+  if (!fragment) {
+    throw new Error("Fragment not found.");
+  }
+
+  const updated = await prisma.fragment.updateMany({
+    where: { id: fragmentId, scene: { userId } },
     data: {
       title: normalizeFragmentTitle(title),
       content: content as object,
       textFragment: getFragmentPlainText(content),
     },
-    select: { sceneId: true },
   });
 
+  if (updated.count === 0) {
+    throw new Error("Fragment not found.");
+  }
+
   if (fragment.sceneId) {
-    await prisma.scene.update({
-      where: { id: fragment.sceneId },
+    await prisma.scene.updateMany({
+      where: { id: fragment.sceneId, userId },
       data: { updatedAt: new Date() },
     });
   }
