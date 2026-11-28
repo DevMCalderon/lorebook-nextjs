@@ -40,6 +40,10 @@ Next.js 16, React 19 y Prisma 7 son recientes y tienen cambios incompatibles con
 - `npx next build` — verificar que el proyecto compila
 - `npm run test` — pruebas unitarias (Vitest, se ejecuta una vez y termina)
 - `npm run test:e2e` — pruebas E2E (Playwright; levanta su propio servidor en el puerto 3100 contra la base de pruebas)
+- `npm run db:test:status` — migraciones aplicadas y pendientes en la rama `test` (solo lectura)
+- `npm run db:test:migrate` — aplica las migraciones pendientes en la rama `test`
+
+Los comandos `db:test:*` cargan `.env.test` con la misma guarda que las pruebas: si el archivo falta o sus URLs coinciden con las de `.env`, abortan sin tocar la base. No los reemplaces por `node -e ...` ni por `prisma migrate deploy` a secas.
 
 **NUNCA ejecutes `npm run build` en local.** Ese script corre `prisma migrate deploy` antes de compilar y aplicaría migraciones sobre la base de datos real. Para verificar la compilación usa `npx next build`.
 
