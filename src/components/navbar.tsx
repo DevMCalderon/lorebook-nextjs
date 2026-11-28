@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 
 export function Navbar() {
   return (
-    <nav className="sticky top-0 z-30 flex flex-col w-full items-center self-center px-2 py-1 text-foreground shadow-lg backdrop-blur gap-1 bg-background/70 overflow-scroll lg:overflow-hidden transition-[padding] duration-200">
+    <nav className="sticky top-0 z-30 flex flex-col w-full items-center self-center px-2 py-1 text-foreground shadow-sm backdrop-blur gap-1 bg-background overflow-scroll lg:overflow-hidden transition-[padding] duration-200">
       <div className="mx-auto flex h-10 w-[95%] md:w-11/12 max-w-6xl items-center justify-between">
         <GuardedLink
           href="/"
