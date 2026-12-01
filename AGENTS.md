@@ -269,8 +269,6 @@ Reporta exclusivamente:
 2. **Verificación:** qué pruebas ejecutaste y sus resultados reales.
 3. **Riesgos y casos límite:** errores, vulnerabilidades, limitaciones o comportamientos que no verificaste.
 4. **Revisión manual:** qué partes debería revisar yo a mano.
-5. **Pruebas sugeridas:** pruebas adicionales que demostrarían que la implementación funciona.
-6. **Impacto:** funcionalidades existentes que modificaste o podrían verse afectadas.
-7. **Conceptos a dominar:** qué debería comprender para mantener esta funcionalidad profesionalmente.
-8. **Acciones pendientes:** comandos o tareas que debo ejecutar (migraciones, commits, etc.).
-9. **Git:** archivos modificados y si los cambios están sin commit, más el mensaje de commit propuesto.
+5. **Conceptos importantes:** Explicame los conceptos implementados que debería comprender para mantener esta funcionalidad profesionalmente.
+6. **Acciones pendientes:** comandos o tareas que debo ejecutar (migraciones, commits, etc.).
+7. **Git:** archivos modificados y si los cambios están sin commit, más el mensaje de commit propuesto.

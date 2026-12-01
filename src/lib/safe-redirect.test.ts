@@ -4,9 +4,9 @@ import { getSafeRedirectPath } from "./safe-redirect";
 describe("getSafeRedirectPath", () => {
   it("keeps internal paths", () => {
     expect(getSafeRedirectPath("/entries/123")).toBe("/entries/123");
-    expect(getSafeRedirectPath("/scenes/123?tab=fragments")).toBe(
-      "/scenes/123?tab=fragments",
-    );
+    expect(
+      getSafeRedirectPath("/entries/123/scenes/456?tab=fragments"),
+    ).toBe("/entries/123/scenes/456?tab=fragments");
   });
 
   it("rejects absolute and protocol-relative URLs", () => {

@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
-import { getScene } from "@/app/scenes/actions/scene-actions";
-import { SceneEditor } from "@/app/scenes/components/scene-editor";
+import { getScene } from "@/app/entries/scenes/actions/scene-actions";
+import { SceneEditor } from "@/app/entries/scenes/components/scene-editor";
 import Container from "@/components/container";
 import { Navbar } from "@/components/navbar";
 import type { Metadata } from "next";
@@ -8,10 +8,10 @@ import type { Metadata } from "next";
 export async function generateMetadata({
   params,
 }: {
-  params: Promise<{ id: string }>;
+  params: Promise<{ id: string; sceneId: string }>;
 }): Promise<Metadata> {
-  const { id } = await params;
-  const scene = await getScene(id);
+  const { id, sceneId } = await params;
+  const scene = await getScene(id, sceneId);
 
   return { title: scene?.name || "Scene" };
 }
@@ -19,10 +19,10 @@ export async function generateMetadata({
 export default async function ScenePage({
   params,
 }: {
-  params: Promise<{ id: string }>;
+  params: Promise<{ id: string; sceneId: string }>;
 }) {
-  const { id } = await params;
-  const scene = await getScene(id);
+  const { id, sceneId } = await params;
+  const scene = await getScene(id, sceneId);
 
   if (!scene) notFound();
 
@@ -32,6 +32,7 @@ export default async function ScenePage({
       <Container className="max-w-3xl!">
         <SceneEditor
           key={scene.id}
+          entryId={id}
           sceneId={scene.id}
           initialName={scene.name}
           initialFragments={scene.fragments}

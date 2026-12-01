@@ -43,15 +43,18 @@ test.afterAll(async () => {
   await database?.end();
 });
 
-async function createSceneFixture(name: string): Promise<string> {
+async function createSceneFixture(
+  entryId: string,
+  name: string,
+): Promise<string> {
   if (!database) throw new Error("Database is not connected.");
 
   const sceneId = randomUUID();
 
   await database.query(
-    `INSERT INTO "scenes" ("id", "userId", "name", "createdAt", "updatedAt")
+    `INSERT INTO "scenes" ("id", "entryId", "name", "createdAt", "updatedAt")
      VALUES ($1, $2, $3, NOW(), NOW())`,
-    [sceneId, TEST_USER_A_ID, name],
+    [sceneId, entryId, name],
   );
 
   await database.query(
@@ -91,26 +94,34 @@ async function createEntryFixture(name: string): Promise<string> {
   return entryId;
 }
 
-async function openScene(page: import("@playwright/test").Page, name: string) {
-  await page.goto("/scenes");
+async function openScene(
+  page: import("@playwright/test").Page,
+  entryId: string,
+  name: string,
+) {
+  await page.goto(`/entries/${entryId}`);
   await page
+    .getByRole("region", { name: "Scenes" })
     .getByRole("listitem")
     .filter({ hasText: name })
     .getByRole("link")
     .click();
-  await expect(page).toHaveURL(/\/scenes\/[^/]+$/);
+  await expect(page).toHaveURL(
+    new RegExp(`/entries/${entryId}/scenes/[^/]+$`),
+  );
 }
 
 test("scene saves before navigating from the navbar and shows save status", async ({
   page,
 }) => {
   const sceneName = `E2E guard navbar ${Date.now()}`;
-  const sceneId = await createSceneFixture(sceneName);
+  const entryId = await createEntryFixture(`${sceneName} entry`);
+  const sceneId = await createSceneFixture(entryId, sceneName);
   const savedName = `${sceneName} saved`;
   const finalName = `${sceneName} navbar`;
 
   try {
-    await openScene(page, sceneName);
+    await openScene(page, entryId, sceneName);
 
     const nameInput = page.getByRole("textbox", { name: "Scene name" });
     const status = page.getByRole("status");
@@ -123,9 +134,11 @@ test("scene saves before navigating from the navbar and shows save status", asyn
 
     // Editamos y navegamos de inmediato, sin esperar al debounce.
     await nameInput.fill(finalName);
-    await page.getByRole("link", { name: "Scenes" }).click();
+    await page.getByRole("link", { name: "Go to homepage" }).click();
 
-    await expect(page).toHaveURL(/\/scenes$/);
+    await expect(page).toHaveURL(/\/$/);
+
+    await page.goto(`/entries/${entryId}`);
     await expect(
       page.getByRole("listitem").filter({ hasText: finalName }),
     ).toBeVisible();
@@ -136,24 +149,25 @@ test("scene saves before navigating from the navbar and shows save status", asyn
     );
     expect(sceneResult?.rows[0].name).toBe(finalName);
   } finally {
-    await database?.query(`DELETE FROM "scenes" WHERE "id" = $1`, [sceneId]);
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
   }
 });
 
 test("scene saves before going back in browser history", async ({ page }) => {
   const sceneName = `E2E guard history ${Date.now()}`;
-  const sceneId = await createSceneFixture(sceneName);
+  const entryId = await createEntryFixture(`${sceneName} entry`);
+  const sceneId = await createSceneFixture(entryId, sceneName);
   const finalName = `${sceneName} history`;
 
   try {
-    await openScene(page, sceneName);
+    await openScene(page, entryId, sceneName);
 
     const nameInput = page.getByRole("textbox", { name: "Scene name" });
     await nameInput.fill(finalName);
 
     await page.goBack();
 
-    await expect(page).toHaveURL(/\/scenes$/);
+    await expect(page).toHaveURL(new RegExp(`/entries/${entryId}$`));
     await expect(
       page.getByRole("listitem").filter({ hasText: finalName }),
     ).toBeVisible();
@@ -164,7 +178,7 @@ test("scene saves before going back in browser history", async ({ page }) => {
     );
     expect(sceneResult?.rows[0].name).toBe(finalName);
   } finally {
-    await database?.query(`DELETE FROM "scenes" WHERE "id" = $1`, [sceneId]);
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
   }
 });
 
@@ -172,11 +186,12 @@ test("reload warns before discarding pending scene changes", async ({
   page,
 }) => {
   const sceneName = `E2E guard reload ${Date.now()}`;
-  const sceneId = await createSceneFixture(sceneName);
+  const entryId = await createEntryFixture(`${sceneName} entry`);
+  const sceneId = await createSceneFixture(entryId, sceneName);
   const finalName = `${sceneName} reloaded`;
 
   try {
-    await openScene(page, sceneName);
+    await openScene(page, entryId, sceneName);
 
     const nameInput = page.getByRole("textbox", { name: "Scene name" });
     const status = page.getByRole("status");
@@ -192,7 +207,9 @@ test("reload warns before discarding pending scene changes", async ({
     await dialog.dismiss();
     await reloadPromise;
 
-    await expect(page).toHaveURL(/\/scenes\/[^/]+$/);
+    await expect(page).toHaveURL(
+      new RegExp(`/entries/${entryId}/scenes/[^/]+$`),
+    );
     await expect(nameInput).toHaveValue(finalName);
 
     // Si se cancela la recarga, el autosave normal termina y la recarga
@@ -211,7 +228,7 @@ test("reload warns before discarding pending scene changes", async ({
     );
     expect(sceneResult?.rows[0].name).toBe(finalName);
   } finally {
-    await database?.query(`DELETE FROM "scenes" WHERE "id" = $1`, [sceneId]);
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
   }
 });
 
@@ -227,9 +244,9 @@ test("entry saves before navigating from the navbar", async ({ page }) => {
     await expect(nameInput).toHaveValue(entryName);
 
     await nameInput.fill(finalName);
-    await page.getByRole("link", { name: "Scenes" }).click();
+    await page.getByRole("link", { name: "Go to homepage" }).click();
 
-    await expect(page).toHaveURL(/\/scenes$/);
+    await expect(page).toHaveURL(/\/$/);
 
     const entryResult = await database?.query(
       `SELECT "name" FROM "Entry" WHERE "id" = $1`,
@@ -254,9 +271,9 @@ test("a new entry is created before navigating away", async ({ page }) => {
     await editor.click();
     await page.keyboard.type("Draft text");
 
-    await page.getByRole("link", { name: "Scenes" }).click();
+    await page.getByRole("link", { name: "Go to homepage" }).click();
 
-    await expect(page).toHaveURL(/\/scenes$/);
+    await expect(page).toHaveURL(/\/$/);
 
     const entryResult = await database?.query(
       `SELECT "id", "plainText" FROM "Entry" WHERE "name" = $1`,

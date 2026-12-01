@@ -5,7 +5,12 @@ import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NewSceneDialog } from "./new-scene-dialog";
 
-export function NewSceneButton() {
+type Props = {
+  entryId: string;
+  onSaved: () => void;
+};
+
+export function NewSceneButton({ entryId, onSaved }: Props) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -14,7 +19,12 @@ export function NewSceneButton() {
         <Plus className="size-4" />
         New scene
       </Button>
-      <NewSceneDialog open={open} onOpenChange={setOpen} />
+      <NewSceneDialog
+        entryId={entryId}
+        open={open}
+        onOpenChange={setOpen}
+        onSaved={onSaved}
+      />
     </>
   );
 }

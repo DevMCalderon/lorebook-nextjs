@@ -34,9 +34,9 @@ test.beforeAll(async () => {
   );
 
   await client.query(
-    `INSERT INTO "scenes" ("id", "userId", "name", "createdAt", "updatedAt")
+    `INSERT INTO "scenes" ("id", "entryId", "name", "createdAt", "updatedAt")
      VALUES ($1, $2, $3, NOW(), NOW())`,
-    [userBSceneId, TEST_USER_B_ID, userBSceneName],
+    [userBSceneId, userBEntryId, userBSceneName],
   );
 });
 
@@ -70,8 +70,17 @@ test("a user cannot see or open another user's entries and scenes", async ({
   );
   expect(historyResponse?.status()).toBe(404);
 
-  const sceneResponse = await page.goto(`/scenes/${userBSceneId}`);
+  const sceneResponse = await page.goto(
+    `/entries/${userBEntryId}/scenes/${userBSceneId}`,
+  );
   expect(sceneResponse?.status()).toBe(404);
+
+  // Aunque conozca el id de la scene, tampoco puede abrirla desde una entry
+  // propia: la scene debe pertenecer exactamente a esa entry.
+  const mismatchedSceneResponse = await page.goto(
+    `/entries/${userAEntryId}/scenes/${userBSceneId}`,
+  );
+  expect(mismatchedSceneResponse?.status()).toBe(404);
 
   const userBContext = await browser.newContext({
     storageState: TEST_USER_B_STORAGE_STATE,

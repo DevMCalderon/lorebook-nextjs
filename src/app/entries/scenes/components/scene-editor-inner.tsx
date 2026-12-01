@@ -7,7 +7,7 @@ import {
   createFragment,
   updateSceneName,
   type FragmentData,
-} from "@/app/scenes/actions/scene-actions";
+} from "@/app/entries/scenes/actions/scene-actions";
 import { useRegisterNavigationGuard } from "@/components/navigation-guard";
 import { SaveStatusIndicator } from "@/components/save-status-indicator";
 import { Button } from "@/components/ui/button";
@@ -26,12 +26,14 @@ import {
 } from "./fragment-editor";
 
 export type SceneEditorProps = {
+  entryId: string;
   sceneId: string;
   initialName: string;
   initialFragments: FragmentData[];
 };
 
 export function SceneEditorInner({
+  entryId,
   sceneId,
   initialName,
   initialFragments,
@@ -134,7 +136,7 @@ export function SceneEditorInner({
       // No navegamos hasta que el nombre y todos los fragments pendientes
       // estén guardados. Si algo falla, el usuario sigue en la scena.
       await flushAll();
-      router.push("/scenes");
+      router.push(`/entries/${entryId}`);
     } catch {
       setError("Could not save your changes. Please try again.");
       setIsNavigating(false);

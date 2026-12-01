@@ -7,7 +7,7 @@ import {
   createScene,
   updateSceneName,
   type FragmentData,
-} from "@/app/scenes/actions/scene-actions";
+} from "@/app/entries/scenes/actions/scene-actions";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -24,11 +24,18 @@ import {
 } from "./fragment-editor";
 
 type Props = {
+  entryId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onSaved: () => void;
 };
 
-export function NewSceneDialog({ open, onOpenChange }: Props) {
+export function NewSceneDialog({
+  entryId,
+  open,
+  onOpenChange,
+  onSaved,
+}: Props) {
   const [name, setName] = useState("");
   const [fragments, setFragments] = useState<FragmentData[]>([]);
   const [isCreatingFragment, setIsCreatingFragment] = useState(false);
@@ -48,7 +55,7 @@ export function NewSceneDialog({ open, onOpenChange }: Props) {
     if (sceneCreationRef.current) return sceneCreationRef.current;
 
     const session = sessionRef.current;
-    const sceneIdPromise = createScene(nameRef.current)
+    const sceneIdPromise = createScene(entryId, nameRef.current)
       .then((id) => {
         if (session === sessionRef.current) {
           sceneIdRef.current = id;
@@ -63,7 +70,7 @@ export function NewSceneDialog({ open, onOpenChange }: Props) {
 
     sceneCreationRef.current = sceneIdPromise;
     return sceneIdPromise;
-  }, []);
+  }, [entryId]);
 
   const saveSceneName = useCallback(async () => {
     const sceneId = await ensureScene();
@@ -142,6 +149,11 @@ export function NewSceneDialog({ open, onOpenChange }: Props) {
       // No cerramos hasta que el nombre y todos los fragments pendientes
       // estén guardados. Si algo falla, la ventana sigue abierta.
       await flushAll();
+
+      if (sceneIdRef.current) {
+        onSaved();
+      }
+
       onOpenChange(false);
     } catch {
       setError("Could not save your changes. Please try again.");

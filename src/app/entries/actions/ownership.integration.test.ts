@@ -16,7 +16,7 @@ import {
   getScene,
   updateFragment,
   updateSceneName,
-} from "@/app/scenes/actions/scene-actions";
+} from "@/app/entries/scenes/actions/scene-actions";
 import {
   deleteBatchPermanently,
   getTrashGroups,
@@ -39,6 +39,7 @@ const userBId = randomUUID();
 
 let entryAId = "";
 let entryBId = "";
+let entryBOtherId = "";
 let sceneAId = "";
 let sceneBId = "";
 let fragmentBId = "";
@@ -62,11 +63,12 @@ beforeAll(async () => {
 
   asUserA();
   entryAId = await createEntry("User A entry", []);
-  sceneAId = await createScene("User A scene");
+  sceneAId = await createScene(entryAId, "User A scene");
 
   asUserB();
   entryBId = await createEntry("User B entry", []);
-  sceneBId = await createScene("User B scene");
+  entryBOtherId = await createEntry("User B other entry", []);
+  sceneBId = await createScene(entryBId, "User B scene");
   fragmentBId = (await createFragment(sceneBId)).id;
 
   const versionB = await prisma.entryVersion.create({
@@ -156,14 +158,21 @@ describe("scene ownership", () => {
   it("does not read or modify another user's scene", async () => {
     asUserA();
 
-    await expect(getScene(sceneBId)).resolves.toBeNull();
+    await expect(getScene(entryBId, sceneBId)).resolves.toBeNull();
     await expect(updateSceneName(sceneBId, "hacked")).rejects.toThrow(
       "Scene not found",
     );
     await expect(createFragment(sceneBId)).rejects.toThrow("Scene not found");
 
-    const sceneA = await getScene(sceneAId);
+    const sceneA = await getScene(entryAId, sceneAId);
     expect(sceneA?.name).toBe("User A scene");
+  });
+
+  it("does not read a scene through a different entry of the same user", async () => {
+    asUserB();
+
+    await expect(getScene(entryBOtherId, sceneBId)).resolves.toBeNull();
+    await expect(getScene(entryBId, sceneBId)).resolves.not.toBeNull();
   });
 
   it("does not modify another user's fragment", async () => {
@@ -174,7 +183,7 @@ describe("scene ownership", () => {
     ).rejects.toThrow("Fragment not found");
 
     asUserB();
-    const sceneB = await getScene(sceneBId);
+    const sceneB = await getScene(entryBId, sceneBId);
     expect(sceneB?.fragments[0]?.title).toBe("");
   });
 });

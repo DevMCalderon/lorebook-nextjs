@@ -12,7 +12,7 @@ import type { Block } from "@blocknote/core";
 import {
   updateFragment,
   type FragmentData,
-} from "@/app/scenes/actions/scene-actions";
+} from "@/app/entries/scenes/actions/scene-actions";
 import { AppBlockNoteView } from "@/components/blocknote/app-blocknote-view";
 import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";
 import { Card } from "@/components/ui/card";

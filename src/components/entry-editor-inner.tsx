@@ -10,6 +10,8 @@ import type { Block } from "@blocknote/core";
 import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 
+import type { SceneListItem } from "@/app/entries/scenes/actions/scene-actions";
+import { EntryScenes } from "@/app/entries/scenes/components/entry-scenes";
 import { AppBlockNoteView } from "@/components/blocknote/app-blocknote-view";
 import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";
 import {
@@ -47,6 +49,7 @@ import {
   RotateCcwClock,
   Search,
   Undo2,
+  FileText,
 } from "lucide-react";
 import Container from "./container";
 import MenuSeparator from "./menu-separator";
@@ -58,6 +61,7 @@ type Props = {
   initialParentId?: string | null;
   parentCandidates?: ParentCandidate[];
   entries?: EntryListItem[];
+  initialScenes?: SceneListItem[];
 };
 
 const DOUBLE_TAP_DELAY_MS = 300;
@@ -94,6 +98,7 @@ export function EntryEditorInner({
   initialParentId = null,
   parentCandidates = [],
   entries,
+  initialScenes = [],
 }: Props) {
   const router = useRouter();
   const [name, setName] = useState(initialName ?? "");
@@ -459,8 +464,21 @@ export function EntryEditorInner({
         )}
         onClick={handleContentTap}
       >
-        <Container className="max-w-4xl! mt-0">
+        <Container className="max-w-4xl! mt-0 flex flex-col gap-4">
+          {savedEntryId ? (
+            <EntryScenes
+              key={savedEntryId}
+              entryId={savedEntryId}
+              initialScenes={initialScenes}
+            />
+          ) : null}
+          {/* separator */}
+          <div className="h-px w-full bg-border" />
+          {/* entry content */}
+          <div className="flex flex-col gap-2">
+          <h2 className="text-lg font-bold flex items-center gap-2"><FileText className="size-4" /> Entry content:</h2>
           <AppBlockNoteView editor={editor} editable={isEditing} />
+          </div>
         </Container>
       </div>
 

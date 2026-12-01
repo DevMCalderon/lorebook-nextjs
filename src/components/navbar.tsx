@@ -1,5 +1,5 @@
 import { signOut } from "@/auth";
-import { BookOpenText, Clapperboard, LogOut, Trash2 } from "lucide-react";
+import { BookOpenText, LogOut, Trash2 } from "lucide-react";
 import { GuardedLink } from "@/components/navigation-guard";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -19,16 +19,6 @@ export function Navbar() {
           Lorebook
         </GuardedLink>
         <div className="flex items-center gap-1">
-          <GuardedLink
-            href="/scenes"
-            className={cn(
-              buttonVariants({ variant: "ghost", size: "sm" }),
-              "text-base",
-            )}
-          >
-            <Clapperboard className="size-4" />
-            Scenes
-          </GuardedLink>
           <GuardedLink
             href="/trash"
             className={cn(

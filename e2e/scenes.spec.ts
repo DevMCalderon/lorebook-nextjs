@@ -1,15 +1,20 @@
+import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { Client } from "pg";
+import { TEST_USER_A_ID } from "./test-users";
 
-const sceneName = `E2E scene ${Date.now()}`;
-const editedSceneName = `${sceneName} edited`;
-const detailSceneName = `E2E scene detail ${Date.now()}`;
-const editedDetailSceneName = `${detailSceneName} edited`;
-const createdSceneNames = [
-  sceneName,
-  editedSceneName,
-  detailSceneName,
-  editedDetailSceneName,
+const fragmentContent = [
+  {
+    id: randomUUID(),
+    type: "paragraph",
+    props: {
+      backgroundColor: "default",
+      textColor: "default",
+      textAlignment: "left",
+    },
+    content: [{ type: "text", text: "Original fragment text", styles: {} }],
+    children: [],
+  },
 ];
 
 let database: Client | undefined;
@@ -21,191 +26,252 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (!database) return;
-
-  try {
-    // Scene borra sus fragments en cascada.
-    await database.query(
-      `DELETE FROM "scenes" WHERE "name" = ANY($1::text[])`,
-      [createdSceneNames],
-    );
-  } finally {
-    await database.end();
-  }
+  await database?.end();
 });
 
-test("a scene creates fragments, keeps the newest first and flushes on close", async ({
+async function createEntryFixture(name: string): Promise<string> {
+  if (!database) throw new Error("Database is not connected.");
+
+  const entryId = randomUUID();
+
+  await database.query(
+    `INSERT INTO "Entry" ("id", "userId", "name", "type", "content", "plainText", "updatedAt")
+     VALUES ($1, $2, $3, 'character', '[]'::jsonb, '', NOW())`,
+    [entryId, TEST_USER_A_ID, name],
+  );
+
+  return entryId;
+}
+
+async function createSceneFixture(
+  entryId: string,
+  name: string,
+): Promise<string> {
+  if (!database) throw new Error("Database is not connected.");
+
+  const sceneId = randomUUID();
+
+  await database.query(
+    `INSERT INTO "scenes" ("id", "entryId", "name", "createdAt", "updatedAt")
+     VALUES ($1, $2, $3, NOW(), NOW())`,
+    [sceneId, entryId, name],
+  );
+
+  await database.query(
+    `INSERT INTO "fragments" ("id", "title", "content", "textFragment", "createdAt", "updatedAt", "sceneId")
+     VALUES ($1, $2, $3::jsonb, $4, NOW(), NOW(), $5)`,
+    [
+      randomUUID(),
+      "Initial fragment",
+      JSON.stringify(fragmentContent),
+      "Original fragment text",
+      sceneId,
+    ],
+  );
+
+  return sceneId;
+}
+
+test("a scene is created from its entry and only belongs to that entry", async ({
   page,
 }) => {
   test.setTimeout(60_000);
 
-  await page.goto("/scenes");
-  await page.getByRole("button", { name: "New scene" }).click();
+  const entryName = `E2E scene entry ${Date.now()}`;
+  const entryId = await createEntryFixture(entryName);
+  const otherEntryId = await createEntryFixture(`${entryName} other`);
+  const otherSceneName = `${entryName} other scene`;
+  await createSceneFixture(otherEntryId, otherSceneName);
+  const sceneName = `${entryName} scene`;
 
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
+  try {
+    await page.goto(`/entries/${entryId}`);
 
-  await dialog.getByRole("textbox", { name: "Scene name" }).fill(sceneName);
+    const scenes = page.getByRole("region", { name: "Scenes" });
+    await expect(scenes).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Scenes", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      scenes.getByRole("listitem").filter({ hasText: otherSceneName }),
+    ).toHaveCount(0);
 
-  await dialog.getByRole("button", { name: "New fragment" }).click();
-  await expect(dialog.getByRole("textbox", { name: "Fragment title" })).toHaveCount(1);
+    await scenes.getByRole("button", { name: "New scene" }).click();
 
-  await dialog
-    .getByRole("textbox", { name: "Fragment title" })
-    .fill("First fragment");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
 
-  const editors = dialog.locator(".bn-editor");
-  await editors.first().click();
-  await page.keyboard.type("First fragment text");
+    await dialog.getByRole("textbox", { name: "Scene name" }).fill(sceneName);
 
-  await dialog.getByRole("button", { name: "New fragment" }).click();
-  await expect(dialog.getByRole("textbox", { name: "Fragment title" })).toHaveCount(2);
+    await dialog.getByRole("button", { name: "New fragment" }).click();
+    await expect(
+      dialog.getByRole("textbox", { name: "Fragment title" }),
+    ).toHaveCount(1);
 
-  const fragmentTitles = dialog.getByRole("textbox", {
-    name: "Fragment title",
-  });
-  await fragmentTitles.first().fill("Second fragment");
+    await dialog
+      .getByRole("textbox", { name: "Fragment title" })
+      .fill("First fragment");
 
-  // El fragment nuevo va arriba: el primero del DOM es el más reciente.
-  await expect(fragmentTitles.nth(0)).toHaveValue("Second fragment");
-  await expect(fragmentTitles.nth(1)).toHaveValue("First fragment");
+    const editors = dialog.locator(".bn-editor");
+    await editors.first().click();
+    await page.keyboard.type("First fragment text");
 
-  await editors.first().click();
-  await page.keyboard.type("Second fragment text");
+    await dialog.getByRole("button", { name: "New fragment" }).click();
+    await expect(
+      dialog.getByRole("textbox", { name: "Fragment title" }),
+    ).toHaveCount(2);
 
-  // Cerramos sin esperar al debounce. El cierre debe guardar lo pendiente.
-  await dialog.getByRole("button", { name: "Close" }).click();
-  await expect(dialog).toBeHidden({ timeout: 15_000 });
+    const fragmentTitles = dialog.getByRole("textbox", {
+      name: "Fragment title",
+    });
+    await fragmentTitles.first().fill("Second fragment");
 
-  const sceneListItem = page
-    .getByRole("listitem")
-    .filter({ hasText: sceneName });
-  await expect(sceneListItem).toBeVisible();
-  await expect(sceneListItem.getByText("2 fragments")).toBeVisible();
+    // El fragment nuevo va arriba: el primero del DOM es el más reciente.
+    await expect(fragmentTitles.nth(0)).toHaveValue("Second fragment");
+    await expect(fragmentTitles.nth(1)).toHaveValue("First fragment");
 
-  const sceneResult = await database?.query(
-    `SELECT "id" FROM "scenes" WHERE "name" = $1`,
-    [sceneName],
-  );
-  expect(sceneResult?.rowCount).toBe(1);
+    await editors.first().click();
+    await page.keyboard.type("Second fragment text");
 
-  const sceneId = sceneResult?.rows[0].id as string;
-  const fragmentsResult = await database?.query(
-    `SELECT "title", "textFragment" FROM "fragments" WHERE "sceneId" = $1`,
-    [sceneId],
-  );
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toBeHidden({ timeout: 15_000 });
 
-  const fragmentsByTitle = Object.fromEntries(
-    (fragmentsResult?.rows ?? []).map((row) => [row.title, row.textFragment]),
-  );
+    const sceneListItem = scenes
+      .getByRole("listitem")
+      .filter({ hasText: sceneName });
+    await expect(sceneListItem).toBeVisible();
+    await expect(sceneListItem.getByText("2 fragments")).toBeVisible();
+    await expect(
+      scenes.getByRole("listitem").filter({ hasText: otherSceneName }),
+    ).toHaveCount(0);
 
-  expect(fragmentsByTitle["First fragment"]).toContain("First fragment text");
-  expect(fragmentsByTitle["Second fragment"]).toContain("Second fragment text");
+    const sceneResult = await database?.query(
+      `SELECT "id", "entryId" FROM "scenes" WHERE "name" = $1`,
+      [sceneName],
+    );
+    expect(sceneResult?.rowCount).toBe(1);
+    expect(sceneResult?.rows[0].entryId).toBe(entryId);
+
+    const sceneId = sceneResult?.rows[0].id as string;
+    const fragmentsResult = await database?.query(
+      `SELECT "title", "textFragment" FROM "fragments" WHERE "sceneId" = $1`,
+      [sceneId],
+    );
+
+    const fragmentsByTitle = Object.fromEntries(
+      (fragmentsResult?.rows ?? []).map((row) => [row.title, row.textFragment]),
+    );
+
+    expect(fragmentsByTitle["First fragment"]).toContain(
+      "First fragment text",
+    );
+    expect(fragmentsByTitle["Second fragment"]).toContain(
+      "Second fragment text",
+    );
+  } finally {
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = ANY($1::text[])`, [
+      [entryId, otherEntryId],
+    ]);
+  }
 });
 
-test("opens a scene from the list and persists its edits after navigating and reloading", async ({
+test("opens a scene from its entry and persists its edits after navigating and reloading", async ({
   page,
 }) => {
   test.setTimeout(90_000);
 
-  await page.goto("/scenes");
-  await page.getByRole("button", { name: "New scene" }).click();
+  const entryName = `E2E scene detail entry ${Date.now()}`;
+  const entryId = await createEntryFixture(entryName);
+  const sceneName = `${entryName} scene`;
+  const editedSceneName = `${sceneName} edited`;
+  const sceneId = await createSceneFixture(entryId, sceneName);
 
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
+  try {
+    await page.goto(`/entries/${entryId}`);
 
-  await dialog
-    .getByRole("textbox", { name: "Scene name" })
-    .fill(detailSceneName);
-  await dialog.getByRole("button", { name: "New fragment" }).click();
+    const scenes = page.getByRole("region", { name: "Scenes" });
+    const sceneListItem = scenes
+      .getByRole("listitem")
+      .filter({ hasText: sceneName });
+    await expect(sceneListItem).toBeVisible();
+    await sceneListItem.getByRole("link").click();
 
-  const dialogFragmentTitle = dialog.getByRole("textbox", {
-    name: "Fragment title",
-  });
-  await expect(dialogFragmentTitle).toHaveCount(1);
-  await dialogFragmentTitle.fill("Detail fragment");
+    await expect(page).toHaveURL(
+      new RegExp(`/entries/${entryId}/scenes/${sceneId}$`),
+    );
 
-  const dialogEditor = dialog.locator(".bn-editor").first();
-  await dialogEditor.click();
-  await page.keyboard.type("Original fragment text");
+    const nameInput = page.getByRole("textbox", { name: "Scene name" });
+    await expect(nameInput).toHaveValue(sceneName);
 
-  await dialog.getByRole("button", { name: "Close" }).click();
-  await expect(dialog).toBeHidden({ timeout: 15_000 });
+    const fragmentTitle = page.getByRole("textbox", {
+      name: "Fragment title",
+    });
+    await expect(fragmentTitle).toHaveCount(1);
+    await expect(fragmentTitle).toHaveValue("Initial fragment");
+    await expect(page.locator(".bn-editor")).toContainText(
+      "Original fragment text",
+    );
 
-  const sceneListItem = page
-    .getByRole("listitem")
-    .filter({ hasText: detailSceneName });
-  await expect(sceneListItem).toBeVisible();
-  await sceneListItem.getByRole("link").click();
+    await nameInput.fill(editedSceneName);
+    await fragmentTitle.fill("Detail fragment edited");
 
-  await expect(page).toHaveURL(/\/scenes\/[^/]+$/);
+    const fragmentEditor = page.locator(".bn-editor").first();
+    await fragmentEditor.click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("Updated fragment text");
 
-  const nameInput = page.getByRole("textbox", { name: "Scene name" });
-  await expect(nameInput).toHaveValue(detailSceneName);
+    // Back guarda lo pendiente antes de volver a la entry.
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page).toHaveURL(new RegExp(`/entries/${entryId}$`));
 
-  const fragmentTitle = page.getByRole("textbox", { name: "Fragment title" });
-  await expect(fragmentTitle).toHaveCount(1);
-  await expect(fragmentTitle).toHaveValue("Detail fragment");
-  await expect(
-    page.locator("[data-fragment-editor] .bn-editor"),
-  ).toContainText("Original fragment text");
+    const editedSceneListItem = scenes
+      .getByRole("listitem")
+      .filter({ hasText: editedSceneName });
+    await expect(editedSceneListItem).toBeVisible();
 
-  await nameInput.fill(editedDetailSceneName);
-  await fragmentTitle.fill("Detail fragment edited");
+    // Reabrimos y recargamos para confirmar que nombre, título y contenido
+    // quedaron guardados en la base de datos.
+    await editedSceneListItem.getByRole("link").click();
+    await expect(page).toHaveURL(
+      new RegExp(`/entries/${entryId}/scenes/${sceneId}$`),
+    );
+    await expect(page.getByRole("textbox", { name: "Scene name" })).toHaveValue(
+      editedSceneName,
+    );
+    await expect(
+      page.getByRole("textbox", { name: "Fragment title" }),
+    ).toHaveValue("Detail fragment edited");
 
-  const fragmentEditor = page
-    .locator("[data-fragment-editor] .bn-editor")
-    .first();
-  await fragmentEditor.click();
-  await page.keyboard.press("Control+a");
-  await page.keyboard.type("Updated fragment text");
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "Scene name" })).toHaveValue(
+      editedSceneName,
+    );
+    await expect(
+      page.getByRole("textbox", { name: "Fragment title" }),
+    ).toHaveValue("Detail fragment edited");
+    await expect(page.locator(".bn-editor")).toContainText(
+      "Updated fragment text",
+    );
 
-  // Back guarda lo pendiente antes de navegar.
-  await page.getByRole("button", { name: "Back" }).click();
-  await expect(page).toHaveURL(/\/scenes$/);
+    const fragmentsResult = await database?.query(
+      `SELECT "title", "textFragment" FROM "fragments" WHERE "sceneId" = $1`,
+      [sceneId],
+    );
 
-  const editedSceneListItem = page
-    .getByRole("listitem")
-    .filter({ hasText: editedDetailSceneName });
-  await expect(editedSceneListItem).toBeVisible();
+    expect(fragmentsResult?.rowCount).toBe(1);
+    expect(fragmentsResult?.rows[0].title).toBe("Detail fragment edited");
+    expect(fragmentsResult?.rows[0].textFragment).toContain(
+      "Updated fragment text",
+    );
+  } finally {
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+  }
+});
 
-  // Reabrimos y recargamos para confirmar que nombre, título y contenido
-  // quedaron guardados en la base de datos.
-  await editedSceneListItem.getByRole("link").click();
-  await expect(page).toHaveURL(/\/scenes\/[^/]+$/);
-  await expect(page.getByRole("textbox", { name: "Scene name" })).toHaveValue(
-    editedDetailSceneName,
-  );
-  await expect(
-    page.getByRole("textbox", { name: "Fragment title" }),
-  ).toHaveValue("Detail fragment edited");
+test("old global scene routes are gone", async ({ page }) => {
+  const scenesResponse = await page.goto("/scenes");
+  expect(scenesResponse?.status()).toBe(404);
 
-  await page.reload();
-  await expect(page.getByRole("textbox", { name: "Scene name" })).toHaveValue(
-    editedDetailSceneName,
-  );
-  await expect(
-    page.getByRole("textbox", { name: "Fragment title" }),
-  ).toHaveValue("Detail fragment edited");
-  await expect(
-    page.locator("[data-fragment-editor] .bn-editor"),
-  ).toContainText("Updated fragment text");
-
-  const sceneResult = await database?.query(
-    `SELECT "id" FROM "scenes" WHERE "name" = $1`,
-    [editedDetailSceneName],
-  );
-  expect(sceneResult?.rowCount).toBe(1);
-
-  const sceneId = sceneResult?.rows[0].id as string;
-  const fragmentsResult = await database?.query(
-    `SELECT "title", "textFragment" FROM "fragments" WHERE "sceneId" = $1`,
-    [sceneId],
-  );
-
-  expect(fragmentsResult?.rowCount).toBe(1);
-  expect(fragmentsResult?.rows[0].title).toBe("Detail fragment edited");
-  expect(fragmentsResult?.rows[0].textFragment).toContain(
-    "Updated fragment text",
-  );
+  const sceneResponse = await page.goto(`/scenes/${randomUUID()}`);
+  expect(sceneResponse?.status()).toBe(404);
 });
