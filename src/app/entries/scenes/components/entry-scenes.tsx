@@ -56,7 +56,7 @@ export function EntryScenes({ entryId, initialScenes }: Props) {
       ) : null}
 
       {scenes.length === 0 ? (
-        <p className="mt-4 text-center text-lg text-gray-500">
+        <p className="mt-4 text-center text-lg text-muted-foreground">
           You don&apos;t have any scenes for this entry yet.
         </p>
       ) : (
