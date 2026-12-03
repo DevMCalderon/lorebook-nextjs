@@ -10,7 +10,7 @@ import type { Block } from "@blocknote/core";
 import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 
-import type { SceneListItem } from "@/app/entries/scenes/actions/scene-actions";
+import type { SceneListItem } from "@/app/entries/scenes/actions/scene-types";
 import { EntryScenes } from "@/app/entries/scenes/components/entry-scenes";
 import { AppBlockNoteView } from "@/components/blocknote/app-blocknote-view";
 import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";

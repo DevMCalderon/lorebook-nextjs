@@ -6,8 +6,8 @@ import { Clapperboard, Plus, X } from "lucide-react";
 import {
   createFragment,
   updateSceneName,
-  type FragmentData,
 } from "@/app/entries/scenes/actions/scene-actions";
+import type { FragmentData } from "@/app/entries/scenes/actions/scene-types";
 import { useRegisterNavigationGuard } from "@/components/navigation-guard";
 import { SaveStatusIndicator } from "@/components/save-status-indicator";
 import { Button } from "@/components/ui/button";

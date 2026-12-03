@@ -2,10 +2,8 @@
 
 import { useState } from "react";
 import { Clapperboard } from "lucide-react";
-import {
-  getScenes,
-  type SceneListItem,
-} from "@/app/entries/scenes/actions/scene-actions";
+import { getScenes } from "@/app/entries/scenes/actions/scene-actions";
+import type { SceneListItem } from "@/app/entries/scenes/actions/scene-types";
 import { NewSceneButton } from "./new-scene-button";
 import { SceneList } from "./scene-list";
 

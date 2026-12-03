@@ -6,8 +6,8 @@ import {
   createFragment,
   createScene,
   updateSceneName,
-  type FragmentData,
 } from "@/app/entries/scenes/actions/scene-actions";
+import type { FragmentData } from "@/app/entries/scenes/actions/scene-types";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,

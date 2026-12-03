@@ -6,6 +6,7 @@ import { requireUserId } from "@/lib/require-user-id";
 import type { Block } from "@blocknote/core";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import type { FragmentData, SceneDetail, SceneListItem } from "./scene-types";
 
 const entryIdSchema = z.string().min(1);
 const sceneIdSchema = z.string().min(1);
@@ -22,25 +23,6 @@ function normalizeFragmentTitle(title: string): string {
   const result = fragmentTitleSchema.safeParse(title);
   return result.success ? result.data : "";
 }
-
-export type SceneListItem = {
-  id: string;
-  name: string;
-  fragmentCount: number;
-  updatedAt: string;
-};
-
-export type FragmentData = {
-  id: string;
-  title: string;
-  content: Block[];
-};
-
-export type SceneDetail = {
-  id: string;
-  name: string;
-  fragments: FragmentData[];
-};
 
 // Trae solo las scenes de una entry, con lo necesario para el listado.
 export async function getScenes(entryId: string): Promise<SceneListItem[]> {

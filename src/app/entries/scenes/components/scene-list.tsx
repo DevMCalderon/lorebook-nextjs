@@ -1,4 +1,4 @@
-import type { SceneListItem } from "@/app/entries/scenes/actions/scene-actions";
+import type { SceneListItem } from "@/app/entries/scenes/actions/scene-types";
 import { GuardedLink } from "@/components/navigation-guard";
 import { Card } from "@/components/ui/card";
 
