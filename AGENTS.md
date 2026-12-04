@@ -20,13 +20,20 @@ Lorebook es una aplicación web para escritores que permite gestionar entidades 
 **Stack:**
 
 - Next.js 16 (App Router), React 19, TypeScript estricto
+- React Compiler activado (`babel-plugin-react-compiler`): no agregues `useMemo`/`useCallback` por costumbre
 - Tailwind CSS v4, shadcn/ui con **Base UI** (no Radix), `lucide-react` para íconos
 - BlockNote (`@blocknote/core`, `/react`, `/mantine`) como editor de bloques
 - PostgreSQL en Neon con Prisma 7 y el adaptador `@prisma/adapter-pg`
+- Auth.js (NextAuth v5) con Google y `@auth/prisma-adapter`
 - Zod para validar datos
-- Vitest (pruebas unitarias) y Playwright (pruebas E2E)
-- React Compiler activado (`babel-plugin-react-compiler`): no agregues `useMemo`/`useCallback` por costumbre
-- Despliegue en Vercel
+- Vitest + Testing Library/jsdom (unitarias e integración) y Playwright (E2E)
+- Despliegue en Vercel, con cron para purgar la papelera
+
+## Comunicación
+
+- Responde en ~700 palabras salvo que te pida más detalle. Prioriza decisiones y próximos pasos.
+- Si detectas trabajo fuera del alcance actual que conviene hacer después, no lo implementes: regístralo en una sección **Tareas pendientes** con la ubicación aproximada y la solución recomendada (deuda técnica). Si no hay, escribe "Ninguna".
+- Al terminar, resume en pocas líneas qué cambiaste y qué archivos tocaste.
 
 ## Versiones recientes: no asumas
 
@@ -35,13 +42,16 @@ Next.js 16, React 19 y Prisma 7 son recientes y tienen cambios incompatibles con
 ## Comandos
 
 - `npm run dev` — servidor de desarrollo
+- `npm run start` — servidor de producción (requiere build previo)
 - `npm run lint` — ESLint
 - `npx tsc --noEmit` — revisión de tipos
 - `npx next build` — verificar que el proyecto compila
 - `npm run test` — pruebas unitarias (Vitest, se ejecuta una vez y termina)
+- `npm run test:integration` — integración de Server Actions contra la base de pruebas
 - `npm run test:e2e` — pruebas E2E (Playwright; levanta su propio servidor en el puerto 3100 contra la base de pruebas)
 - `npm run db:test:status` — migraciones aplicadas y pendientes en la rama `test` (solo lectura)
 - `npm run db:test:migrate` — aplica las migraciones pendientes en la rama `test`
+- `npm install` — ejecuta `prisma generate` automáticamente (`postinstall`)
 
 Los comandos `db:test:*` cargan `.env.test` con la misma guarda que las pruebas: si el archivo falta o sus URLs coinciden con las de `.env`, abortan sin tocar la base. No los reemplaces por `node -e ...` ni por `prisma migrate deploy` a secas.
 
@@ -60,27 +70,43 @@ Organizamos por **feature** (colocation): el código vive cerca de la ruta que l
 ```
 src/
   app/
-    layout.tsx              # RootLayout: contiene el <main> común a todas las páginas
-    entries/
-      actions/              # Server Actions (entry.ts, version.ts)
-      components/           # UI propia de esta feature (EntryEditor, etc.)
-      [id]/ ...             # Rutas
-      new/ ...
+    layout.tsx              # RootLayout con el <main> común
+    page.tsx                # Inicio
+    entries/                # Feature de entradas
+      actions/              # Server Actions (entradas y versiones)
+      new/
+      [id]/                 # Detalle, historial y escenas
+      scenes/
+        actions/            # Server Actions de escenas y fragmentos
+        components/         # UI de escenas
+    trash/                  # Papelera (página y acciones)
+    signin/                 # Inicio de sesión
+    api/
+      auth/[...nextauth]/   # Handler de Auth.js
+      cron/purge-trash/     # Cron de Vercel: purga la papelera vencida
+      test-session/         # Sesión para pruebas E2E
   components/
-    ui/                     # Componentes de shadcn (no editar a mano sin necesidad)
-    ...                     # Componentes reutilizables (ej. BackLink)
-  lib/
-    prisma.ts               # Singleton del cliente de Prisma
-    blocks.ts               # Utilidades de BlockNote (extractText, blocksToPlainText)
+    ui/                     # shadcn (no editar a mano sin necesidad)
+    blocknote/              # Hooks y vista de BlockNote
+    ...                     # UI reutilizable (navbar, editores, árbol, etc.)
+  hooks/                    # Hooks reutilizables (autosave, debounce)
+  lib/                      # Lógica pura y acceso a datos (búsqueda, árbol, papelera)
+  shared/lib/               # Utilidades compartidas (conteo de palabras)
+  auth.ts                   # Configuración de Auth.js
+  proxy.ts                  # Redirección temprana a /signin (la autorización real va en Server Actions)
   generated/prisma/         # Cliente generado por Prisma (NO editar, NO commitear a mano)
 prisma/
   schema.prisma
-prisma.config.ts            # Aquí viven las URLs de la base de datos
+  migrations/
+prisma.config.ts            # URLs de la base de datos
+scripts/                    # Scripts de migraciones de la rama test
 e2e/                        # Pruebas E2E de Playwright (*.spec.ts)
-test-support/               # Carga de .env.test y guardas de seguridad de las pruebas
+test-support/               # Carga de .env.test y guardas de seguridad
 vitest.config.mts
+vitest.integration.config.mts
 vitest.setup.ts
 playwright.config.ts
+vercel.json                 # Cron de purga de la papelera
 ```
 
 Reglas:
@@ -89,13 +115,14 @@ Reglas:
 - Si una carpeta supera ~8 archivos, pregunta si conviene dividirla.
 - Si un archivo supera ~250 líneas, revisa si tiene más de una responsabilidad y divídelo por responsabilidad.
 - Todo texto de interfaz y todo nombre de ruta va en **inglés** (`/entries/new`, `/entries/[id]/history`).
-- Las pruebas unitarias van junto al archivo que prueban, con el nombre `<archivo>.test.ts`. Las E2E van en `e2e/`.
+- Las pruebas van junto al archivo que prueban: `<archivo>.test.ts` (unitarias) y `<archivo>.integration.test.ts` (integración). Las E2E van en `e2e/`.
 
 ## Separación de responsabilidades
 
 - **Componentes:** muestran datos y capturan eventos. No contienen reglas de negocio ni consultas a la base de datos.
 - **Lógica:** va en funciones puras (reciben datos, devuelven datos, sin efectos secundarios), por ejemplo en `src/lib/`.
 - **Base de datos:** solo se accede desde Server Actions o Server Components, nunca desde componentes cliente.
+- **Autorización:** toda Server Action y consulta de usuario usa `requireUserId()` y filtra por `userId`; el proxy solo redirige a `/signin`.
 - **Datos externos:** todo dato que entra (formularios, parámetros de Server Actions) se valida con Zod antes de usarse.
 - Cada función exportada debe tener input y output claros y tipados. Evita `any`; si no puedes evitarlo, explica por qué en un comentario.
 
@@ -139,6 +166,8 @@ Reglas:
 
 - `Entry` guarda el contenido de BlockNote como `Json` y un campo `plainText` (texto plano) que se **regenera en cada guardado**, para poder buscar sin interpretar el JSON.
 - Antes de sobrescribir el contenido, se guarda un snapshot en `EntryVersion` como máximo cada 5 minutos. La relación usa `onDelete: Cascade`.
+- El borrado es lógico (`deletedAt`, `deletedBatchId`): no borres filas a mano. La purga la hace el cron `/api/cron/purge-trash`.
+- `Entry` tiene jerarquía (`parentId`); `Scene` y `Fragment` cuelgan de la entrada.
 
 **Estilos**
 
@@ -224,17 +253,12 @@ Antes de entregar, revisa `git diff` archivo por archivo y busca:
 
 Que compile o que pasen las pruebas existentes **no** significa que sea correcto.
 
-### 7. Cómo entregar el código
-
-- Si cambias un archivo, entrégamelo **completo y actualizado**, no fragmentos sueltos.
-- Al terminar, resume en pocas líneas qué cambiaste y qué archivos tocaste.
-
 ## Pruebas
 
-- **Vitest** para funciones puras (por ejemplo `src/lib/blocks.ts`). Importa `describe`, `it` y `expect` desde `vitest`.
-- **Playwright** para flujos completos en el navegador. Mantén pocas pruebas E2E, solo de los flujos críticos (por ejemplo crear una entidad y verla en la lista).
-- Todavía **no está instalado** `@vitejs/plugin-react` (tuvo un conflicto de dependencias), así que por ahora no hay pruebas de componentes React: solo funciones puras. No instales nada para arreglarlo sin preguntarme.
-- Vitest no soporta Server Components `async`: para esos usa Playwright.
+- **Vitest** para funciones puras (`src/lib`, `src/shared/lib`) e integraciones de Server Actions (`*.integration.test.ts`, `npm run test:integration`). Importa `describe`, `it` y `expect` desde `vitest`.
+- **Playwright** para flujos completos en el navegador. Mantén pocas pruebas E2E, solo de los flujos críticos.
+- Testing Library y jsdom están instalados, pero hoy no hay pruebas de componentes React. No agregues dependencias nuevas sin preguntarme.
+- Vitest no soporta Server Components `async`: para esos usa Playwright o prueba la Server Action directamente.
 
 Reglas:
 
@@ -251,7 +275,7 @@ Reglas:
 - No ejecutes migraciones ni `npm run build` en local.
 - No ejecutes comandos que borren o reinicien la base de datos sin mi confirmación.
 - No hagas `git commit`, `git push` ni cambies de rama sin que te lo pida.
-- No modifiques archivos fuera del alcance de la tarea.
+- No modifiques componentes ni archivos fuera del alcance de la tarea.
 - No edites `src/generated/` a mano.
 - No borres ni debilites pruebas para que pasen.
 - No dupliques lógica que ya existe en `src/lib/` o en otra feature: reutilízala.
@@ -270,5 +294,6 @@ Reporta exclusivamente:
 3. **Riesgos y casos límite:** errores, vulnerabilidades, limitaciones o comportamientos que no verificaste.
 4. **Revisión manual:** qué partes debería revisar yo a mano.
 5. **Conceptos importantes:** Explicame los conceptos implementados que debería comprender para mantener esta funcionalidad profesionalmente.
-6. **Acciones pendientes:** comandos o tareas que debo ejecutar (migraciones, commits, etc.).
-7. **Git:** archivos modificados y si los cambios están sin commit, más el mensaje de commit propuesto.
+6. **Acciones pendientes:** comandos que debo ejecutar (migraciones, commits, etc.).
+7. **Tareas pendientes (deuda técnica):** trabajo fuera de alcance detectado, con ubicación y solución recomendada. Si no hay, "Ninguna".
+8. **Git:** archivos modificados y si los cambios están sin commit, más el mensaje de commit propuesto.
