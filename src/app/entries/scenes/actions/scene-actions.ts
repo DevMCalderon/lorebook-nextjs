@@ -3,6 +3,7 @@
 import { getFragmentPlainText } from "@/lib/fragments";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/require-user-id";
+import { normalizeFragmentTitle, normalizeSceneName } from "@/lib/scene-names";
 import type { Block } from "@blocknote/core";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -11,18 +12,6 @@ import type { FragmentData, SceneDetail, SceneListItem } from "./scene-types";
 const entryIdSchema = z.string().min(1);
 const sceneIdSchema = z.string().min(1);
 const fragmentIdSchema = z.string().min(1);
-const nameSchema = z.string().trim().max(200);
-const fragmentTitleSchema = z.string().trim().max(200);
-
-function normalizeSceneName(name: string): string {
-  const result = nameSchema.safeParse(name);
-  return result.success && result.data.length > 0 ? result.data : "Untitled";
-}
-
-function normalizeFragmentTitle(title: string): string {
-  const result = fragmentTitleSchema.safeParse(title);
-  return result.success ? result.data : "";
-}
 
 // Trae solo las scenes de una entry, con lo necesario para el listado.
 export async function getScenes(entryId: string): Promise<SceneListItem[]> {
