@@ -2,8 +2,8 @@
 
 import { useCallback, useRef, useState, type ChangeEvent } from "react";
 import { Plus } from "lucide-react";
+import { createFragment } from "@/app/entries/scenes/actions/fragment-actions";
 import {
-  createFragment,
   createScene,
   updateSceneName,
 } from "@/app/entries/scenes/actions/scene-actions";

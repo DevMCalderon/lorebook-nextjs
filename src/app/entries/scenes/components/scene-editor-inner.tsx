@@ -3,10 +3,8 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Clapperboard, Plus, X } from "lucide-react";
-import {
-  createFragment,
-  updateSceneName,
-} from "@/app/entries/scenes/actions/scene-actions";
+import { createFragment } from "@/app/entries/scenes/actions/fragment-actions";
+import { updateSceneName } from "@/app/entries/scenes/actions/scene-actions";
 import type { FragmentData } from "@/app/entries/scenes/actions/scene-types";
 import { useRegisterNavigationGuard } from "@/components/navigation-guard";
 import { SaveStatusIndicator } from "@/components/save-status-indicator";

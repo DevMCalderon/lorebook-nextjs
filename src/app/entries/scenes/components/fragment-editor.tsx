@@ -9,7 +9,7 @@ import {
   type Ref,
 } from "react";
 import type { Block } from "@blocknote/core";
-import { updateFragment } from "@/app/entries/scenes/actions/scene-actions";
+import { updateFragment } from "@/app/entries/scenes/actions/fragment-actions";
 import type { FragmentData } from "@/app/entries/scenes/actions/scene-types";
 import { AppBlockNoteView } from "@/components/blocknote/app-blocknote-view";
 import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";

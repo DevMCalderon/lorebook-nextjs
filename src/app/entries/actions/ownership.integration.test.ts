@@ -12,9 +12,11 @@ import {
 } from "./entry-actions";
 import {
   createFragment,
+  updateFragment,
+} from "@/app/entries/scenes/actions/fragment-actions";
+import {
   createScene,
   getScene,
-  updateFragment,
   updateSceneName,
 } from "@/app/entries/scenes/actions/scene-actions";
 import {
