@@ -1,6 +1,6 @@
 import { GuardedLink } from "@/components/navigation-guard";
 import type { ReactNode } from "react";
-import { FilePlusCorner, FileText, FileUser, Plus } from "lucide-react";
+import { FileText, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EntryList } from "@/components/entry-list";
 import type { EntryListItem } from "@/lib/entry-tree";
