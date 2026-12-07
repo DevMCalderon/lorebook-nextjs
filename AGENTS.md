@@ -31,7 +31,7 @@ Lorebook es una aplicación web para escritores que permite gestionar entidades 
 
 ## Comunicación
 
-- Responde en ~700 palabras salvo que te pida más detalle. Prioriza decisiones y próximos pasos.
+- Responde en ~20 lineas salvo que te pida más detalle. Prioriza decisiones y próximos pasos.
 - Si detectas trabajo fuera del alcance actual que conviene hacer después, no lo implementes: regístralo en una sección **Tareas pendientes** con la ubicación aproximada y la solución recomendada (deuda técnica). Si no hay, escribe "Ninguna".
 - Al terminar, resume en pocas líneas qué cambiaste y qué archivos tocaste.
 - Si el cambio toca 3 o más archivos o altera un flujo, muestra un diagrama breve (texto o Mermaid) con los archivos implicados y el orden de ejecución. Si es un cambio puntual, descríbelo en una línea. No inventes el flujo: si no lo verificaste, dilo.
@@ -106,11 +106,12 @@ Reglas:
 ## Separación de responsabilidades
 
 - **Componentes:** muestran datos y capturan eventos. No contienen reglas de negocio ni consultas a la base de datos.
+- **Carga y error:** en el código que toques, todo estado de carga y de error es explícito (skeleton/spinner y mensaje accionable). Nunca pantalla en blanco ni error silenciado.
 - **Lógica:** va en funciones puras (reciben datos, devuelven datos, sin efectos secundarios), por ejemplo en `src/lib/`.
 - **Base de datos:** solo se accede desde Server Actions o Server Components, nunca desde componentes cliente.
 - **Autorización:** toda Server Action y consulta de usuario usa `requireUserId()` y filtra por `userId`; el proxy solo redirige a `/signin`.
-- **Datos externos:** todo dato que entra (formularios, parámetros de Server Actions) se valida con Zod antes de usarse.
-- Cada función exportada debe tener input y output claros y tipados. Evita `any`; si no puedes evitarlo, explica por qué en un comentario.
+- **Datos externos:** toda entrada externa (formularios, params de Server Actions, búsqueda, env) se valida con Zod antes de usarse.
+- Cada función exportada debe tener input y output claros y tipados. No uses `any`: tipa todo explícitamente. Si crees necesitarlo, detente y pregúntame; usa `unknown` + validación/narrowing.
 
 ## Base de datos y entornos
 
@@ -183,7 +184,7 @@ Conversa brevemente conmigo sobre:
 - **Conceptos:** explica lo necesario en lenguaje simple, con ejemplo o analogía.
 - **Alternativas:** compara al menos dos enfoques cuando haya una decisión real, con ventajas, desventajas y recomendación.
 - **Riesgos:** autenticación, autorización, inyección, exposición de datos, concurrencia y pérdida de datos. Si tocas auth, validación de entrada o migraciones, haz una revisión de seguridad explícita.
-- Para tareas de más de un archivo, propón un plan por pasos y espera confirmación.
+- Para tareas medianas o grandes (3+ archivos o que alteren un flujo), escribe un plan por pasos y espera mi aprobación.
 
 ### 4. Pruebas primero (TDD)
 
@@ -193,7 +194,7 @@ Rojo (falla por la razón correcta) → Verde (código mínimo) → Refactor (si
 - **Playwright** para flujos críticos; pocas pruebas E2E.
 - No hay tests de componentes React todavía; no agregues dependencias sin preguntar.
 - Server Components `async`: usa Playwright o prueba la Server Action directamente.
-- Toda función pura nueva lleva prueba unitaria y todo bug corregido lleva una prueba que lo habría detectado. Antes de refactorizar sin pruebas, escribe una que capture el comportamiento actual. Si una prueba falla, corrige código o prueba con una razón clara; nunca la borres ni la debilites para que pase.
+- Toda función nueva de lógica (`src/lib`, `src/shared/lib`) o Server Action lleva su test Vitest con casos borde (vacío, `null`, extremos, permisos). Componentes y flujos se cubren con E2E. Todo bug corregido lleva una prueba que lo habría detectado. Antes de refactorizar sin pruebas, escribe una que capture el comportamiento actual. Si una prueba falla, corrige código o prueba con una razón clara; nunca la borres ni la debilites para que pase.
 - Las pruebas que crean o borran datos usan solo la base de pruebas; si una E2E falla porque hay un servidor de desarrollo abierto, avísame en lugar de cerrarlo.
 
 ### 5. Cambios pequeños y commits pequeños
