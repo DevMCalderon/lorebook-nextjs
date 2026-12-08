@@ -6,6 +6,9 @@ name: CI
 on:
   pull_request:
     branches: [main]
+  # Permite lanzar el CI a mano desde la pestaña Actions (útil antes de que
+  # la regla de rama exija el check, porque entonces no se puede pushear a main).
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
