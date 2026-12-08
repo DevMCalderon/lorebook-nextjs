@@ -1,0 +1,55 @@
+# Verifica cada PR contra main en una máquina limpia: lint, tipos y pruebas unitarias.
+# Las pruebas unitarias necesitan .env.test porque vitest.setup.ts aborta si falta,
+# así que el archivo se escribe desde los secrets del repositorio.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+
+      - name: Escribir .env.test desde secrets
+        env:
+          TEST_DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
+          TEST_DATABASE_URL_UNPOOLED: ${{ secrets.TEST_DATABASE_URL_UNPOOLED }}
+        run: |
+          printf 'DATABASE_URL=%s\nDATABASE_URL_UNPOOLED=%s\n' \
+            "$TEST_DATABASE_URL" "$TEST_DATABASE_URL_UNPOOLED" > .env.test
+      - run: npm test
+
+  security:
+    name: security
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # No bloquea el merge en la primera etapa: quita esta línea cuando la
+    # primera corrida salga limpia y el check pase a ser obligatorio.
+    continue-on-error: true
+    container:
+      image: semgrep/semgrep:1.188.0
+    steps:
+      - uses: actions/checkout@v4
+      - run: >-
+          semgrep scan
+          --config p/secrets
+          --error --metrics=off --disable-version-check
