@@ -26,48 +26,19 @@ Doble almacenamiento del contenido: content (Json con el árbol completo de bloq
 - Minimap/outline (entry-minimap.tsx): recorre el árbol de bloques extrayendo encabezados de nivel 1–3. Panel flotante fijo en la derecha en pantallas 2xl, y botón + Sheet lateral en móvil (con un pequeño truco: cierra el Sheet primero y hace scroll al terminar, porque el scroll está bloqueado mientras está abierto).
 - El editor se carga con dynamic(..., { ssr: false }) porque BlockNote no es SSR-friendly.
 
-## Estado actual / pendientes
-- No hay autenticación — todo es público.
-- No hay búsqueda ni uso de type (siempre "character" al crear, aunque el schema lo dejó como texto libre a propósito para admitir "nation", "object", etc.).
+## Autenticación y acceso
 
---------------
+- Inicio de sesión con Google mediante Auth.js (NextAuth v5) y sesiones en base de datos.
+- Las Server Actions y consultas de datos exigen sesión con `requireUserId()` y filtran por `userId`.
 
-This is a Next.js project bootstrapped with `create-next-app`.
-
-## Getting Started
-
-First, run the development server:
+## Desarrollo local
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open http://localhost:3000 with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses `next/font` to automatically optimize and load Geist, a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- Next.js Documentation - learn about Next.js features and API.
-- Learn Next.js - an interactive Next.js tutorial.
-
-You can check out the Next.js GitHub repository - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the Vercel Platform from the creators of Next.js.
-
-Check out our Next.js deployment documentation for more details.
+Abre <http://localhost:3000>. Antes de terminar un cambio, ejecuta `npm run lint`, `npx tsc --noEmit` y `npm run test` (ver `AGENTS.md` para el flujo completo y las reglas de base de datos).
 
 ## Licencia
 
