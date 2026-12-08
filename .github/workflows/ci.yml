@@ -30,6 +30,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      # Next 16 declara LayoutProps/PageProps en .next/types, que no se versiona:
+      # sin generarlos, tsc falla en un clon limpio.
+      - run: npm run typegen
       - run: npm run typecheck
 
       - name: Escribir .env.test desde secrets
