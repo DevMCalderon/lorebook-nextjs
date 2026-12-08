@@ -68,3 +68,7 @@ You can check out the Next.js GitHub repository - your feedback and contribution
 The easiest way to deploy your Next.js app is to use the Vercel Platform from the creators of Next.js.
 
 Check out our Next.js deployment documentation for more details.
+
+## Licencia
+
+Distribuido bajo [GNU Affero General Public License v3.0 o posterior](LICENSE). © 2026 Martín Samuel Calderón Ojeda.
