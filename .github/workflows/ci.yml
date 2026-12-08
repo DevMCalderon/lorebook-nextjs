@@ -48,9 +48,6 @@ jobs:
     name: security
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # No bloquea el merge en la primera etapa: quita esta línea cuando la
-    # primera corrida salga limpia y el check pase a ser obligatorio.
-    continue-on-error: true
     container:
       image: semgrep/semgrep:1.188.0
     steps:
