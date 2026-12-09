@@ -223,7 +223,7 @@ Antes de cada commit y de cada PR, en este orden:
 2. **Auditor local:** `coderabbit review --uncommitted` sobre los cambios sin commitear (requiere `coderabbit auth login` una vez). Corrige cada hallazgo o descártalo con un motivo.
 3. **Verificación:** `npm run lint`, `npx tsc --noEmit` y `npm run test` en verde.
 4. **PR con contexto:** rellena la plantilla de `.github/pull_request_template.md`. Marca riesgo **alto** si tocas auth, Prisma/base de datos o estado global; entonces lee el diff línea por línea.
-5. **Comentarios del bot:** responde o corrige cada comentario de CodeRabbit antes del merge, y no hagas merge con CI en rojo.
+5. **Revisión del bot (manual):** el repo no recibe revisiones automáticas hasta las 10 estrellas, así que pide `@coderabbitai review` (o pulsa *Trigger review*) en los PRs de riesgo alto. Responde o corrige cada hallazgo antes del merge. El auditor del día a día sigue siendo `coderabbit review` en local, y no se hace merge con CI en rojo.
 
 El template solo se aplica a PRs: si haces un commit directo a `main`, recorre esa lista a mano.
 
