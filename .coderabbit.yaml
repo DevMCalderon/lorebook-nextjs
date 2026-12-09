@@ -1,0 +1,17 @@
+# Ajusta las revisiones automáticas de CodeRabbit en los PR (esquema v2).
+# La referencia de claves está en https://docs.coderabbit.ai/reference/configuration
+language: es
+
+reviews:
+  # "chill" es el valor por defecto: filtra el ruido y deja los hallazgos relevantes.
+  profile: chill
+  poem: false
+  high_level_summary: true
+  # Solo llegan archivos versionados, así que aquí van únicamente los que generan
+  # ruido real: el lockfile y el SQL de las migraciones (esas las reviso yo a mano).
+  path_filters:
+    - "!package-lock.json"
+    - "!prisma/migrations/**"
+
+chat:
+  auto_reply: true
