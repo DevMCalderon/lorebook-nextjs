@@ -29,16 +29,21 @@ Doble almacenamiento del contenido: content (Json con el árbol completo de bloq
 ## Autenticación y acceso
 
 - Inicio de sesión con Google mediante Auth.js (NextAuth v5) y sesiones en base de datos.
-- Las Server Actions y consultas de datos exigen sesión con `requireUserId()` y filtran por `userId`.
+- Las Server Actions y las consultas de un usuario exigen sesión con `requireUserId()` y filtran por `userId`.
+- **Excepción:** `/api/cron/purge-trash` no tiene sesión de usuario. Purga la papelera vencida de todos los usuarios (`purgeExpiredTrash()` en `src/lib/trash-purge.ts`) y se autentica con `Authorization: Bearer $CRON_SECRET`, el header que Vercel envía en cada ejecución del cron.
 
 ## Desarrollo local
+
+1. Copia `.env.example` a `.env` y rellena los valores.
+2. Crea un cliente OAuth en [Google Cloud Console](https://console.cloud.google.com/apis/credentials) con el redirect URI `http://localhost:3000/api/auth/callback/google`, y copia el client ID y el secret a `AUTH_GOOGLE_ID` y `AUTH_GOOGLE_SECRET`.
+3. Genera `AUTH_SECRET` con `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Abre <http://localhost:3000>. Antes de terminar un cambio, ejecuta `npm run lint`, `npx tsc --noEmit` y `npm run test` (ver `AGENTS.md` para el flujo completo y las reglas de base de datos).
+Abre <http://localhost:3000>. Las pruebas (`npm test`) necesitan además `.env.test` con las URLs de la rama `test` de Neon (ver `AGENTS.md`). Antes de terminar un cambio, ejecuta `npm run lint`, `npm run typegen`, `npx tsc --noEmit` y `npm run test` (ver `AGENTS.md` para el flujo completo y las reglas de base de datos).
 
 ## Licencia
 
