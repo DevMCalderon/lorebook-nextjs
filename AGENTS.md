@@ -215,6 +215,18 @@ Antes de entregar, revisa `git diff` archivo por archivo:
 
 Que compile o pasen las pruebas existentes **no** significa que sea correcto.
 
+## Ritual de revisión
+
+Antes de cada commit y de cada PR, en este orden:
+
+1. **Lee tu diff:** `git diff` archivo por archivo (fase 6).
+2. **Auditor local:** `coderabbit review --uncommitted` sobre los cambios sin commitear (requiere `coderabbit auth login` una vez). Corrige cada hallazgo o descártalo con un motivo.
+3. **Verificación:** `npm run lint`, `npx tsc --noEmit` y `npm run test` en verde.
+4. **PR con contexto:** rellena la plantilla de `.github/pull_request_template.md`. Marca riesgo **alto** si tocas auth, Prisma/base de datos o estado global; entonces lee el diff línea por línea.
+5. **Comentarios del bot:** responde o corrige cada comentario de CodeRabbit antes del merge, y no hagas merge con CI en rojo.
+
+El template solo se aplica a PRs: si haces un commit directo a `main`, recorre esa lista a mano.
+
 ## Lo que NO debes hacer
 
 - No modifiques componentes ni archivos fuera del alcance de la tarea.
