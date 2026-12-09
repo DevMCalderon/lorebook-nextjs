@@ -219,9 +219,9 @@ Que compile o pasen las pruebas existentes **no** significa que sea correcto.
 
 Antes de cada commit y de cada PR, en este orden:
 
-1. **Lee tu diff:** `git diff` archivo por archivo (fase 6).
-2. **Auditor local:** `coderabbit review --uncommitted` sobre los cambios sin commitear (requiere `coderabbit auth login` una vez). Corrige cada hallazgo o descártalo con un motivo.
-3. **Verificación:** `npm run lint`, `npx tsc --noEmit` y `npm run test` en verde.
+1. **Lee tu diff:** `git diff HEAD` (incluye lo que ya está en el índice) más `git status` para los archivos nuevos, archivo por archivo (fase 6). Antes del PR, el diff completo es `git diff main...HEAD`.
+2. **Auditor local:** `coderabbit review --uncommitted --include-untracked` sobre los cambios sin commitear (requiere `coderabbit auth login` una vez). Si ya hay commits, `coderabbit review` a secas los incluye. Corrige cada hallazgo o descártalo con un motivo.
+3. **Verificación:** `npm run lint`, `npm run typegen`, `npx tsc --noEmit` y `npm run test` en verde.
 4. **PR con contexto:** rellena la plantilla de `.github/pull_request_template.md`. Marca riesgo **alto** si tocas auth, Prisma/base de datos o estado global; entonces lee el diff línea por línea.
 5. **Revisión del bot (manual):** el repo no recibe revisiones automáticas hasta las 10 estrellas, así que pide `@coderabbitai review` (o pulsa *Trigger review*) en los PRs de riesgo alto. Responde o corrige cada hallazgo antes del merge. El auditor del día a día sigue siendo `coderabbit review` en local, y no se hace merge con CI en rojo.
 
