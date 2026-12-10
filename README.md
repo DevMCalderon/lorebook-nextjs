@@ -30,7 +30,7 @@ Doble almacenamiento del contenido: content (Json con el árbol completo de bloq
 
 - Inicio de sesión con Google mediante Auth.js (NextAuth v5) y sesiones en base de datos.
 - Las Server Actions y las consultas de un usuario exigen sesión con `requireUserId()` y filtran por `userId`.
-- **Excepción:** `/api/cron/purge-trash` no tiene sesión de usuario. Purga la papelera vencida de todos los usuarios (`purgeExpiredTrash()` en `src/lib/trash-purge.ts`) y se autentica con `Authorization: Bearer $CRON_SECRET`, el header que Vercel envía en cada ejecución del cron.
+- **Excepción:** `/api/cron/purge-trash` no tiene sesión de usuario. Purga la papelera vencida de todos los usuarios (`purgeExpiredTrash()` en `src/lib/trash-purge.ts`). En producción exige `Authorization: Bearer $CRON_SECRET`, el header que Vercel envía en cada ejecución del cron; si `CRON_SECRET` falta, responde 500 y no purga. En desarrollo local, sin secreto, acepta peticiones sin autenticación.
 
 ## Desarrollo local
 
@@ -40,8 +40,11 @@ Doble almacenamiento del contenido: content (Json con el árbol completo de bloq
 
 ```bash
 npm install
+npx prisma migrate deploy
 npm run dev
 ```
+
+`npx prisma migrate deploy` aplica las migraciones pendientes a la base de `.env` (rama `dev` de Neon); sin ese paso faltan las tablas de Auth.js y el inicio de sesión falla.
 
 Abre <http://localhost:3000>. Las pruebas (`npm test`) necesitan además `.env.test` con las URLs de la rama `test` de Neon (ver `AGENTS.md`). Antes de terminar un cambio, ejecuta `npm run lint`, `npm run typegen`, `npx tsc --noEmit` y `npm run test` (ver `AGENTS.md` para el flujo completo y las reglas de base de datos).
 
