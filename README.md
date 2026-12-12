@@ -46,6 +46,8 @@ npm run dev
 
 `npx prisma migrate deploy` aplica las migraciones pendientes a la base de `.env` (rama `dev` de Neon); sin ese paso faltan las tablas de Auth.js y el inicio de sesión falla.
 
+> **Bases `dev` existentes:** la migración `20261130120000_move_scenes_under_entries` elimina las escenas sin `entryId` y sus fragmentos. Si tienes escenas así, respáldalas o asígnalas a una entrada antes de aplicar las migraciones. En una base nueva no hay datos que borrar.
+
 Abre <http://localhost:3000>. Las pruebas (`npm test`) necesitan además `.env.test` con las URLs de la rama `test` de Neon (ver `AGENTS.md`). Antes de terminar un cambio, ejecuta `npm run lint`, `npm run typegen`, `npx tsc --noEmit` y `npm run test` (ver `AGENTS.md` para el flujo completo y las reglas de base de datos).
 
 ## Licencia
