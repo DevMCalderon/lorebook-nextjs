@@ -61,11 +61,14 @@ export function EntryRow({
 
         setIsConfirmOpen(false);
 
-        // Si la entry abierta estaba dentro de la rama borrada, nos vamos al
-        // inicio para no quedarnos en una página que ahora devuelve 404.
+        // Si la entry abierta estaba dentro de la rama borrada, abrimos su
+        // padre (o el inicio si no tiene) para no quedarnos en una página que
+        // ahora devuelve 404.
         const currentEntryId = pathname.match(/^\/entries\/([^/]+)/)?.[1];
         if (currentEntryId && result.deletedIds.includes(currentEntryId)) {
-          router.replace("/");
+          router.replace(
+            result.parentId ? `/entries/${result.parentId}` : "/",
+          );
           return;
         }
 
