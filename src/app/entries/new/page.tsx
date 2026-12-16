@@ -25,6 +25,9 @@ export default async function NewEntryPage({
     <>
       <Navbar />
       <EntryEditor
+        // Cambiar solo el query string no remonta la página; la key reinicia
+        // el editor y aplica el nuevo parentId.
+        key={initialParentId ?? "root"}
         initialParentId={initialParentId}
         parentCandidates={parentCandidates}
         entries={entries}
