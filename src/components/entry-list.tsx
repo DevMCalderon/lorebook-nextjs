@@ -151,7 +151,7 @@ export function EntryList({ entries, currentEntryId }: Props) {
 
       {tree ? (
         tree.length > 0 && (
-          // default
+          // Default list of entries (not searched)
           <EntryTree
             nodes={tree}
             currentEntryId={currentEntryId}
@@ -178,9 +178,7 @@ export function EntryList({ entries, currentEntryId }: Props) {
                     <EntryRow
                       node={entry}
                       isCurrent={entry.id === currentEntryId}
-                      descendantCount={
-                        getDescendantIds(entries, entry.id).size
-                      }
+                      descendantCount={getDescendantIds(entries, entry.id).size}
                     />
                   </li>
                 );
