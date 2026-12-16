@@ -134,6 +134,9 @@ export function EntryEditorInner({
   const skipCreateRedirectRef = useRef(false);
 
   useEffect(() => {
+    // Strict Mode ejecuta limpieza y un segundo montaje en desarrollo: hay
+    // que restaurar el ref para que la entry recién creada siga montada.
+    isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
     };
