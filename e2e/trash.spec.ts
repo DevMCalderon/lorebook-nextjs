@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { Client } from "pg";
+import type { Client } from "pg";
+import { connectTestDatabase } from "../test-support/testDatabase";
 import { TEST_USER_A_ID } from "./test-users";
 
 // El cliente generado por Prisma usa `import.meta`, que Playwright carga como CJS.
@@ -42,16 +43,14 @@ async function moveToTrash(page: Page, name: string) {
 }
 
 test.beforeAll(async () => {
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
-  await client.connect();
-  database = client;
+  database = await connectTestDatabase();
 
-  await insertEntry(client, {
+  await insertEntry(database, {
     id: parentId,
     name: parentName,
     parentId: null,
   });
-  await insertEntry(client, {
+  await insertEntry(database, {
     id: childId,
     name: childName,
     parentId,

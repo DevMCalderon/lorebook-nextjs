@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { Client } from "pg";
+import type { Client } from "pg";
+import { connectTestDatabase } from "../test-support/testDatabase";
 import { TEST_USER_A_ID } from "./test-users";
 
 const sceneContent = [
@@ -34,9 +35,7 @@ const entryContent = [
 let database: Client | undefined;
 
 test.beforeAll(async () => {
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
-  await client.connect();
-  database = client;
+  database = await connectTestDatabase();
 });
 
 test.afterAll(async () => {
