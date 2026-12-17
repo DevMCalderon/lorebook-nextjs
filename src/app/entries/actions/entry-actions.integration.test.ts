@@ -75,4 +75,37 @@ describe("deleteEntry", () => {
       parentId: null,
     });
   });
+
+  it("returns a null parent id when another tab deletes the parent during the write", async () => {
+    const parentId = await createEntry("Racing parent", []);
+    const childId = await createEntry("Racing child", [], parentId);
+
+    // Se captura la implementación real antes del spy para no recursar al
+    // simular, dentro del updateMany, el borrado concurrente del padre.
+    const realUpdateMany = prisma.entry.updateMany.bind(prisma.entry);
+    const updateManySpy = vi
+      .spyOn(prisma.entry, "updateMany")
+      .mockImplementationOnce((args) => {
+        const parentDeletion = realUpdateMany({
+          where: { id: parentId },
+          data: { deletedAt: new Date(), deletedBatchId: parentId },
+        });
+
+        // El cast ajusta el tipo: Prisma marca sus promesas con un toStringTag
+        // que la cadena de .then no conserva, pero el valor es equivalente.
+        return parentDeletion.then(() => realUpdateMany(args)) as ReturnType<
+          typeof realUpdateMany
+        >;
+      });
+
+    try {
+      await expect(deleteEntry(childId)).resolves.toEqual({
+        ok: true,
+        deletedIds: [childId],
+        parentId: null,
+      });
+    } finally {
+      updateManySpy.mockRestore();
+    }
+  });
 });
