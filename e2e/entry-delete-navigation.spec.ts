@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { Client } from "pg";
+import type { Client } from "pg";
+import { connectTestDatabase } from "../test-support/testDatabase";
 import { TEST_USER_A_ID } from "./test-users";
 
 // Cubre a dónde navega EntryRow al borrar: al padre si desaparece la entry
@@ -44,9 +45,7 @@ async function deleteFromExplorer(page: Page, name: string) {
 }
 
 test.beforeAll(async () => {
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
-  await client.connect();
-  database = client;
+  database = await connectTestDatabase();
 });
 
 test.afterAll(async () => {
