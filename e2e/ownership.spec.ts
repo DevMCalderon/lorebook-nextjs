@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { Client } from "pg";
+import type { Client } from "pg";
+import { connectTestDatabase } from "../test-support/testDatabase";
 import {
   TEST_USER_A_ID,
   TEST_USER_B_ID,
@@ -17,23 +18,21 @@ const userBSceneName = `E2E ownership B scene ${Date.now()}`;
 let database: Client | undefined;
 
 test.beforeAll(async () => {
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
-  await client.connect();
-  database = client;
+  database = await connectTestDatabase();
 
-  await client.query(
+  await database.query(
     `INSERT INTO "Entry" ("id", "userId", "name", "type", "content", "plainText", "updatedAt")
      VALUES ($1, $2, $3, 'character', '[]'::jsonb, '', NOW())`,
     [userAEntryId, TEST_USER_A_ID, userAEntryName],
   );
 
-  await client.query(
+  await database.query(
     `INSERT INTO "Entry" ("id", "userId", "name", "type", "content", "plainText", "updatedAt")
      VALUES ($1, $2, $3, 'character', '[]'::jsonb, '', NOW())`,
     [userBEntryId, TEST_USER_B_ID, userBEntryName],
   );
 
-  await client.query(
+  await database.query(
     `INSERT INTO "scenes" ("id", "entryId", "name", "createdAt", "updatedAt")
      VALUES ($1, $2, $3, NOW(), NOW())`,
     [userBSceneId, userBEntryId, userBSceneName],

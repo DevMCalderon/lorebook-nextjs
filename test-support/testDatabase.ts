@@ -3,11 +3,13 @@
 import { Client } from "pg";
 import { z } from "zod";
 
-const databaseUrlSchema = z.url().refine(
-  (value) =>
-    value.startsWith("postgres://") || value.startsWith("postgresql://"),
-  { message: "Debe ser una URL de PostgreSQL." },
-);
+const databaseUrlSchema = z
+  .url()
+  .refine(
+    (value) =>
+      value.startsWith("postgres://") || value.startsWith("postgresql://"),
+    { message: "Debe ser una URL de PostgreSQL." },
+  );
 
 export function getTestDatabaseUrl(): string {
   const result = databaseUrlSchema.safeParse(process.env.DATABASE_URL);
