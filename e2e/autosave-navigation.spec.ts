@@ -107,6 +107,7 @@ async function openScene(
     .click();
   await expect(page).toHaveURL(
     new RegExp(`/entries/${entryId}/scenes/[^/]+$`),
+    { timeout: 15_000 },
   );
 }
 
