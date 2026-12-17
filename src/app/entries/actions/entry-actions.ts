@@ -243,21 +243,22 @@ export async function deleteEntry(id: string) {
 
   const deletedIds = [entryId, ...getDescendantIds(entries, entryId)];
   const suggestedParentId = entry.parentId;
-  // Solo devolvemos un padre que siga activo y fuera de la rama borrada: el
-  // cliente lo usa para navegar tras borrar la entry que está abierta.
-  const parentId =
-    suggestedParentId &&
-    !deletedIds.includes(suggestedParentId) &&
-    entries.some((candidate) => candidate.id === suggestedParentId)
-      ? suggestedParentId
-      : null;
 
   await prisma.entry.updateMany({
     where: { id: { in: deletedIds }, userId, deletedAt: null },
     data: { deletedAt: new Date(), deletedBatchId: entryId },
   });
 
+  // El padre se comprueba después de escribir: otra pestaña pudo borrarlo
+  // mientras tanto y el cliente navegaría a una entry que ya no existe.
+  const activeParent = suggestedParentId
+    ? await prisma.entry.findFirst({
+        where: { id: suggestedParentId, userId, deletedAt: null },
+        select: { id: true },
+      })
+    : null;
+
   revalidatePath("/");
   revalidatePath("/trash");
-  return { ok: true as const, deletedIds, parentId };
+  return { ok: true as const, deletedIds, parentId: activeParent?.id ?? null };
 }
