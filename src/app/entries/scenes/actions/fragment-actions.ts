@@ -61,45 +61,30 @@ export async function updateFragment(
   const userId = await requireUserId();
   const fragmentId = fragmentIdSchema.parse(id);
 
-  const fragment = await prisma.fragment.findFirst({
-    where: {
-      id: fragmentId,
-      scene: { entry: { userId, deletedAt: null } },
-    },
-    select: {
-      sceneId: true,
-      scene: {
-        select: {
-          entryId: true,
-        },
+  // El fragment valida al dueño y la escena se alcanza por su relación: así
+  // guardar solo necesita dos consultas, sin un findFirst previo.
+  const [updated] = await prisma.$transaction([
+    prisma.fragment.updateMany({
+      where: {
+        id: fragmentId,
+        scene: { entry: { userId, deletedAt: null } },
       },
-    },
-  });
-
-  if (!fragment || !fragment.scene) {
-    throw new Error("Fragment not found.");
-  }
-
-  const updated = await prisma.fragment.updateMany({
-    where: {
-      id: fragmentId,
-      scene: { entry: { userId, deletedAt: null } },
-    },
-    data: {
-      title: normalizeFragmentTitle(title),
-      content: content as object,
-      textFragment: getFragmentPlainText(content),
-    },
-  });
+      data: {
+        title: normalizeFragmentTitle(title),
+        content: content as object,
+        textFragment: getFragmentPlainText(content),
+      },
+    }),
+    prisma.scene.updateMany({
+      where: {
+        fragments: { some: { id: fragmentId } },
+        entry: { userId, deletedAt: null },
+      },
+      data: { updatedAt: new Date() },
+    }),
+  ]);
 
   if (updated.count === 0) {
     throw new Error("Fragment not found.");
-  }
-
-  if (fragment.sceneId) {
-    await prisma.scene.updateMany({
-      where: { id: fragment.sceneId, entryId: fragment.scene.entryId },
-      data: { updatedAt: new Date() },
-    });
   }
 }
