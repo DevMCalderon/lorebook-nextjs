@@ -11,6 +11,7 @@ export type FragmentData = {
   id: string;
   title: string;
   content: Block[];
+  createdAt: string;
 };
 
 export type SceneDetail = {

@@ -17,6 +17,7 @@ import {
   useDebouncedSave,
   type SaveStatus,
 } from "@/hooks/use-debounced-save";
+import { reconcileFragmentOrder } from "@/lib/fragment-order";
 import {
   combineSaveStatuses,
   hasPendingSave,
@@ -38,6 +39,7 @@ type SceneFragment = {
   serverId: string | null;
   title: string;
   content: FragmentData["content"];
+  createdAt: string | null;
 };
 
 export function SceneEditorInner({
@@ -54,6 +56,7 @@ export function SceneEditorInner({
       serverId: fragment.id,
       title: fragment.title,
       content: fragment.content,
+      createdAt: fragment.createdAt,
     })),
   );
   const [fragmentStatuses, setFragmentStatuses] = useState<
@@ -110,10 +113,16 @@ export function SceneEditorInner({
     const creation = createFragment(sceneId)
       .then((fragment) => {
         setFragments((current) =>
-          current.map((item) =>
-            item.localId === localId
-              ? { ...item, serverId: fragment.id }
-              : item,
+          reconcileFragmentOrder(
+            current.map((item) =>
+              item.localId === localId
+                ? {
+                    ...item,
+                    serverId: fragment.id,
+                    createdAt: fragment.createdAt,
+                  }
+                : item,
+            ),
           ),
         );
         return fragment.id;
@@ -143,7 +152,7 @@ export function SceneEditorInner({
 
     const localId = `local-${crypto.randomUUID()}`;
     setFragments((current) => [
-      { localId, serverId: null, title: "", content: [] },
+      { localId, serverId: null, title: "", content: [], createdAt: null },
       ...current,
     ]);
     setError(null);
@@ -160,6 +169,14 @@ export function SceneEditorInner({
       flush(),
       ...fragmentFlushes.map((flushFragment) => flushFragment()),
     ]);
+
+    // Los fragments sin id del servidor pueden estar creándose o haber
+    // fallado (el catch borra su promesa del mapa): se esperan o se reintentan.
+    await Promise.all(
+      fragments
+        .filter((fragment) => fragment.serverId === null)
+        .map((fragment) => ensureFragmentCreated(fragment.localId, null)),
+    );
   }
 
   function handleFragmentStatusChange(
@@ -180,8 +197,12 @@ export function SceneEditorInner({
     ),
   ]);
 
+  const hasUnpersistedFragments = fragments.some(
+    (fragment) => fragment.serverId === null,
+  );
+
   useRegisterNavigationGuard({
-    isDirty: hasPendingSave(saveStatus),
+    isDirty: hasPendingSave(saveStatus) || hasUnpersistedFragments,
     flush: flushAll,
     onError: setError,
   });

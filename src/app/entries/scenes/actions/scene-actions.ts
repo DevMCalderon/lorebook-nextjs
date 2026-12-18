@@ -68,6 +68,7 @@ export async function getScene(
           id: true,
           title: true,
           content: true,
+          createdAt: true,
         },
         orderBy: { createdAt: "desc" },
       },
@@ -83,6 +84,7 @@ export async function getScene(
       id: fragment.id,
       title: fragment.title,
       content: fragment.content as Block[],
+      createdAt: fragment.createdAt.toISOString(),
     })),
   };
 }
