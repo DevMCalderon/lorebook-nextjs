@@ -38,6 +38,7 @@ export async function createFragment(sceneId: string): Promise<FragmentData> {
         id: true,
         title: true,
         content: true,
+        createdAt: true,
       },
     }),
     prisma.scene.updateMany({
@@ -50,6 +51,7 @@ export async function createFragment(sceneId: string): Promise<FragmentData> {
     id: fragment.id,
     title: fragment.title,
     content: fragment.content as Block[],
+    createdAt: fragment.createdAt.toISOString(),
   };
 }
 

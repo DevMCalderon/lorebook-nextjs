@@ -370,6 +370,222 @@ test("new fragments appear immediately and persist after editing", async ({
   }
 });
 
+test("waits for a pending fragment creation before navigating back", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+
+  const entryId = await createEntryFixture(
+    `E2E pending fragment ${Date.now()}`,
+  );
+  const sceneId = await createSceneFixture(entryId, "Pending fragment scene");
+  const scenePath = `/entries/${entryId}/scenes/${sceneId}`;
+
+  let markCreationStarted = () => {};
+  const creationStarted = new Promise<void>((resolve) => {
+    markCreationStarted = resolve;
+  });
+  let releaseCreation = () => {};
+  const creationCanFinish = new Promise<void>((resolve) => {
+    releaseCreation = resolve;
+  });
+  let holdsNextPost = true;
+
+  const sceneRouteMatcher = (url: URL) => url.pathname === scenePath;
+  await page.route(sceneRouteMatcher, async (route) => {
+    const request = route.request();
+    if (!holdsNextPost || request.method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    holdsNextPost = false;
+    markCreationStarted();
+    await creationCanFinish;
+    await route.continue();
+  });
+
+  try {
+    await page.goto(scenePath);
+    const fragmentTitles = page.getByRole("textbox", {
+      name: "Fragment title",
+    });
+    await expect(fragmentTitles).toHaveCount(1);
+
+    await page.getByRole("button", { name: "New fragment" }).click();
+    await expect(fragmentTitles).toHaveCount(2);
+    await creationStarted;
+
+    // Back debe esperar a que termine la creación antes de navegar.
+    await page.getByRole("button", { name: "Back" }).click();
+    await page.waitForTimeout(500);
+    await expect(page).toHaveURL(new RegExp(`${scenePath}$`));
+
+    releaseCreation();
+    await expect(page).toHaveURL(new RegExp(`/entries/${entryId}$`), {
+      timeout: 15_000,
+    });
+
+    const fragmentsResult = await database?.query(
+      `SELECT COUNT(*)::int AS count FROM "fragments" WHERE "sceneId" = $1`,
+      [sceneId],
+    );
+    expect(fragmentsResult?.rows[0].count).toBe(2);
+  } finally {
+    releaseCreation();
+    await page.unroute(sceneRouteMatcher);
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+  }
+});
+
+test("reconciles fragment order when a failed creation is retried", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+
+  const entryId = await createEntryFixture(`E2E retry fragment ${Date.now()}`);
+  const sceneId = await createSceneFixture(entryId, "Retry fragment scene");
+  const scenePath = `/entries/${entryId}/scenes/${sceneId}`;
+
+  let postAttempts = 0;
+  const sceneRouteMatcher = (url: URL) => url.pathname === scenePath;
+  await page.route(sceneRouteMatcher, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    postAttempts += 1;
+    if (postAttempts === 1) {
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+
+  try {
+    await page.goto(scenePath);
+    const fragmentTitles = page.getByRole("textbox", {
+      name: "Fragment title",
+    });
+    const newFragmentButton = page.getByRole("button", {
+      name: "New fragment",
+    });
+    await expect(fragmentTitles).toHaveCount(1);
+
+    // Primer clic: la creación falla y la tarjeta local permanece.
+    await newFragmentButton.click();
+    await expect(fragmentTitles).toHaveCount(2);
+    await expect(
+      page.getByRole("alert").filter({
+        hasText: "Could not create the fragment. Try again.",
+      }),
+    ).toBeVisible();
+
+    // Segundo clic: esta creación sí se persiste y queda arriba.
+    const secondCreationResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === scenePath,
+    );
+    await newFragmentButton.click();
+    await expect(fragmentTitles).toHaveCount(3);
+    const secondResponse = await secondCreationResponse;
+    await secondResponse.finished();
+
+    await expect
+      .poll(async () => {
+        const result = await database?.query(
+          `SELECT COUNT(*)::int AS count FROM "fragments" WHERE "sceneId" = $1`,
+          [sceneId],
+        );
+        return result?.rows[0].count;
+      })
+      .toBe(2);
+
+    // Editar el primer fragment reintenta su creación; al recibir un
+    // createdAt posterior al del segundo, la lista local se reconcilia con el
+    // orden que devuelve el servidor.
+    await fragmentTitles.nth(1).fill("Retried fragment");
+    await expect(page.getByRole("status")).toHaveAttribute(
+      "data-save-status",
+      "saved",
+      { timeout: 10_000 },
+    );
+
+    await expect(fragmentTitles.nth(0)).toHaveValue("Retried fragment");
+    await expect(fragmentTitles.nth(1)).toHaveValue("");
+    await expect(fragmentTitles.nth(2)).toHaveValue("Initial fragment");
+
+    const fragmentsResult = await database?.query(
+      `SELECT "title" FROM "fragments" WHERE "sceneId" = $1 ORDER BY "createdAt" DESC`,
+      [sceneId],
+    );
+    expect(fragmentsResult?.rows.map((row) => row.title)).toEqual([
+      "Retried fragment",
+      "",
+      "Initial fragment",
+    ]);
+  } finally {
+    await page.unroute(sceneRouteMatcher);
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+  }
+});
+
+test("retries a failed fragment creation before navigating back", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+
+  const entryId = await createEntryFixture(`E2E retry back ${Date.now()}`);
+  const sceneId = await createSceneFixture(entryId, "Retry back scene");
+  const scenePath = `/entries/${entryId}/scenes/${sceneId}`;
+
+  let postAttempts = 0;
+  const sceneRouteMatcher = (url: URL) => url.pathname === scenePath;
+  await page.route(sceneRouteMatcher, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    postAttempts += 1;
+    if (postAttempts === 1) {
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+
+  try {
+    await page.goto(scenePath);
+    const fragmentTitles = page.getByRole("textbox", {
+      name: "Fragment title",
+    });
+    await expect(fragmentTitles).toHaveCount(1);
+
+    await page.getByRole("button", { name: "New fragment" }).click();
+    await expect(fragmentTitles).toHaveCount(2);
+    await expect(
+      page.getByRole("alert").filter({
+        hasText: "Could not create the fragment. Try again.",
+      }),
+    ).toBeVisible();
+
+    // Back reintenta la creación pendiente en vez de abandonar la tarjeta.
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page).toHaveURL(new RegExp(`/entries/${entryId}$`), {
+      timeout: 15_000,
+    });
+
+    const fragmentsResult = await database?.query(
+      `SELECT COUNT(*)::int AS count FROM "fragments" WHERE "sceneId" = $1`,
+      [sceneId],
+    );
+    expect(fragmentsResult?.rows[0].count).toBe(2);
+  } finally {
+    await page.unroute(sceneRouteMatcher);
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+  }
+});
+
 test("old global scene routes are gone", async ({ page }) => {
   const scenesResponse = await page.goto("/scenes");
   expect(scenesResponse?.status()).toBe(404);
