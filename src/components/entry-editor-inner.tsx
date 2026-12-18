@@ -13,6 +13,7 @@ import { useRouter } from "next/navigation";
 import type { SceneListItem } from "@/app/entries/scenes/actions/scene-types";
 import { EntryScenes } from "@/app/entries/scenes/components/entry-scenes";
 import { AppBlockNoteView } from "@/components/blocknote/app-blocknote-view";
+import { createNewSectionBlocks } from "@/components/blocknote/new-section-blocks";
 import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";
 import {
   createEntry,
@@ -45,6 +46,7 @@ import {
   Eye,
   EllipsisVertical,
   Pencil,
+  Plus,
   Redo2,
   RotateCcwClock,
   Search,
@@ -259,6 +261,23 @@ export function EntryEditorInner({
 
   function handleRedo() {
     editor.redo();
+    editor.focus();
+  }
+
+  // Inserta la sección nueva por encima del primer bloque existente y deja el
+  // cursor al final del heading para escribir el título de inmediato.
+  function handleInsertSectionAtTop() {
+    const firstBlock = editor.document[0];
+    if (!firstBlock) return;
+
+    const [newHeading] = editor.insertBlocks(
+      createNewSectionBlocks(),
+      firstBlock,
+      "before",
+    );
+    if (!newHeading) return;
+
+    editor.setTextCursorPosition(newHeading, "end");
     editor.focus();
   }
 
@@ -479,8 +498,21 @@ export function EntryEditorInner({
           <div className="h-px w-full bg-border" />
           {/* entry content */}
           <div className="flex flex-col gap-2">
-          <h2 className="text-lg font-bold flex items-center gap-2"><FileText className="size-4" /> Entry content:</h2>
-          <AppBlockNoteView editor={editor} editable={isEditing} />
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-lg font-bold flex items-center gap-2"><FileText className="size-4" /> Entry content:</h2>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Insert section at top"
+                title="Insert section at top"
+                className="button"
+                disabled={!isEditing}
+                onClick={handleInsertSectionAtTop}
+              >
+                <Plus className="size-4" aria-hidden="true" />
+              </Button>
+            </div>
+            <AppBlockNoteView editor={editor} editable={isEditing} />
           </div>
         </Container>
       </div>
