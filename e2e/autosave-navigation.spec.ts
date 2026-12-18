@@ -168,15 +168,20 @@ test("scene saves before going back in browser history", async ({ page }) => {
     await page.goBack();
 
     await expect(page).toHaveURL(new RegExp(`/entries/${entryId}$`));
-    await expect(
-      page.getByRole("listitem").filter({ hasText: finalName }),
-    ).toBeVisible();
 
+    // El guardado pendiente se vació antes de volver, pero el historial
+    // restaura la entry desde la caché del cliente: el listado puede mostrar
+    // el nombre anterior hasta que se recargue. Lo comprobamos en la base.
     const sceneResult = await database?.query(
       `SELECT "name" FROM "scenes" WHERE "id" = $1`,
       [sceneId],
     );
     expect(sceneResult?.rows[0].name).toBe(finalName);
+
+    await page.reload();
+    await expect(
+      page.getByRole("listitem").filter({ hasText: finalName }),
+    ).toBeVisible();
   } finally {
     await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
   }

@@ -4,7 +4,6 @@ import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/require-user-id";
 import { normalizeSceneName } from "@/lib/scene-names";
 import type { Block } from "@blocknote/core";
-import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { SceneDetail, SceneListItem } from "./scene-types";
 
@@ -116,25 +115,12 @@ export async function createScene(
     select: { id: true },
   });
 
-  revalidatePath(`/entries/${entry.id}`);
   return scene.id;
 }
 
 export async function updateSceneName(id: string, name: string): Promise<void> {
   const userId = await requireUserId();
   const sceneId = sceneIdSchema.parse(id);
-
-  const scene = await prisma.scene.findFirst({
-    where: {
-      id: sceneId,
-      entry: { userId, deletedAt: null },
-    },
-    select: { entryId: true },
-  });
-
-  if (!scene) {
-    throw new Error("Scene not found.");
-  }
 
   const updated = await prisma.scene.updateMany({
     where: {
@@ -147,6 +133,4 @@ export async function updateSceneName(id: string, name: string): Promise<void> {
   if (updated.count === 0) {
     throw new Error("Scene not found.");
   }
-
-  revalidatePath(`/entries/${scene.entryId}`);
 }
