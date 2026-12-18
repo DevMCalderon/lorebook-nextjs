@@ -180,9 +180,6 @@ export async function updateEntry(id: string, name: string, content: Block[]) {
       plainText,
     },
   });
-
-  // revalidatePath("/") le dice a Next.js: "la lista de fichas en la página principal quedó desactualizada, la próxima vez que alguien la visite, tráela de nuevo de la base de datos
-  revalidatePath("/");
 }
 
 export async function setEntryParent(id: string, parentId: string | null) {

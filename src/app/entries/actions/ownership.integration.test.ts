@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Block } from "@blocknote/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
 import {
@@ -187,5 +188,41 @@ describe("scene ownership", () => {
     asUserB();
     const sceneB = await getScene(entryBId, sceneBId);
     expect(sceneB?.fragments[0]?.title).toBe("");
+  });
+
+  it("updates a fragment and bumps its scene updatedAt", async () => {
+    asUserA();
+    const sceneId = await createScene(entryAId, "Fragment update scene");
+    const fragment = await createFragment(sceneId);
+
+    await prisma.scene.update({
+      where: { id: sceneId },
+      data: { updatedAt: new Date(0) },
+    });
+
+    const content: Block[] = [
+      {
+        id: "fragment-block",
+        type: "paragraph",
+        props: {
+          backgroundColor: "default",
+          textColor: "default",
+          textAlignment: "left",
+        },
+        content: [{ type: "text", text: "Updated fragment body", styles: {} }],
+        children: [],
+      },
+    ];
+
+    await updateFragment(fragment.id, " Updated fragment title ", content);
+
+    const [updatedFragment, updatedScene] = await Promise.all([
+      prisma.fragment.findUniqueOrThrow({ where: { id: fragment.id } }),
+      prisma.scene.findUniqueOrThrow({ where: { id: sceneId } }),
+    ]);
+    expect(updatedFragment.title).toBe("Updated fragment title");
+    expect(updatedFragment.content).toEqual(content);
+    expect(updatedFragment.textFragment).toContain("Updated fragment body");
+    expect(updatedScene.updatedAt.getTime()).toBeGreaterThan(0);
   });
 });

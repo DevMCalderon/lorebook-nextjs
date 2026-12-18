@@ -1,18 +1,22 @@
-// Verifica que deleteEntry devuelva un padre navegable solo si sigue activo,
-// para que EntryRow pueda redirigir tras borrar la entry abierta.
+// Cubre acciones de entries contra la base: deleteEntry devuelve un padre
+// navegable solo si sigue activo, y updateEntry guarda sin revalidar la ruta
+// del listado para no re-renderizar la página actual en cada autosave.
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { createEntry, deleteEntry } from "./entry-actions";
+import { createEntry, deleteEntry, updateEntry } from "./entry-actions";
 
-const authState = vi.hoisted(() => ({ userId: "" }));
+const { authState, revalidatePathMock } = vi.hoisted(() => ({
+  authState: { userId: "" },
+  revalidatePathMock: vi.fn(),
+}));
 
 vi.mock("@/lib/require-user-id", () => ({
   requireUserId: async () => authState.userId,
 }));
 
 vi.mock("next/cache", () => ({
-  revalidatePath: vi.fn(),
+  revalidatePath: revalidatePathMock,
 }));
 
 const userId = randomUUID();
@@ -107,5 +111,18 @@ describe("deleteEntry", () => {
     } finally {
       updateManySpy.mockRestore();
     }
+  });
+});
+
+describe("updateEntry", () => {
+  it("updates an entry without revalidating the list route", async () => {
+    const entryId = await createEntry("Before update", []);
+    revalidatePathMock.mockClear();
+
+    await updateEntry(entryId, "After update", []);
+
+    const entry = await prisma.entry.findUnique({ where: { id: entryId } });
+    expect(entry?.name).toBe("After update");
+    expect(revalidatePathMock).not.toHaveBeenCalled();
   });
 });
