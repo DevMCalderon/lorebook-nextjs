@@ -29,13 +29,6 @@ Lorebook es una aplicación web para escritores que permite gestionar entidades 
 - Vitest + Testing Library/jsdom (unitarias e integración) y Playwright (E2E)
 - Despliegue en Vercel, con cron para purgar la papelera
 
-## Comunicación
-
-- Responde en ~100 palabras salvo que te pida más detalle. Prioriza decisiones y próximos pasos.
-- Si detectas trabajo fuera del alcance actual que conviene hacer después, no lo implementes: regístralo en una sección **Tareas pendientes** con la ubicación aproximada y la solución recomendada (deuda técnica). Si no hay, escribe "Ninguna".
-- Al terminar, resume en pocas líneas qué cambiaste y qué archivos tocaste.
-- Si el cambio toca 3 o más archivos o altera un flujo, muestra un diagrama breve (texto o Mermaid) con los archivos implicados y el orden de ejecución. Si es un cambio puntual, descríbelo en una línea. No inventes el flujo: si no lo verificaste, dilo.
-
 ## Comandos
 
 - `npm run dev` — servidor de desarrollo
@@ -251,3 +244,10 @@ Antes de finalizar, audita brevemente tu implementación. Separa **lo comprobado
 6. **Acciones pendientes:** comandos que debo ejecutar (migraciones, commits, etc.).
 7. **Tareas pendientes (deuda técnica):** trabajo fuera de alcance, con ubicación y solución recomendada. Si no hay, "Ninguna".
 8. **Git:** archivos modificados, estado sin commit y mensaje propuesto.
+
+## Comunicación
+
+- Si detectas trabajo fuera del alcance actual que conviene hacer después, no lo implementes: regístralo en una sección **Tareas pendientes** con la ubicación aproximada y la solución recomendada (deuda técnica). Si no hay, escribe "Ninguna".
+- Al terminar, resume en pocas líneas qué cambiaste y qué archivos tocaste.
+- Si el cambio toca 3 o más archivos o altera un flujo, muestra un diagrama breve (texto o Mermaid) con los archivos implicados y el orden de ejecución. Si es un cambio puntual, descríbelo en una línea. No inventes el flujo: si no lo verificaste, dilo.
+- Responde en ~150 palabras salvo que te pida más detalle. Prioriza decisiones y próximos pasos.
