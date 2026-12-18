@@ -5,7 +5,6 @@ import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/require-user-id";
 import { normalizeFragmentTitle } from "@/lib/scene-names";
 import type { Block } from "@blocknote/core";
-import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { FragmentData } from "./scene-types";
 
@@ -46,8 +45,6 @@ export async function createFragment(sceneId: string): Promise<FragmentData> {
       data: { updatedAt: new Date() },
     }),
   ]);
-
-  revalidatePath(`/entries/${scene.entryId}`);
 
   return {
     id: fragment.id,
@@ -105,6 +102,4 @@ export async function updateFragment(
       data: { updatedAt: new Date() },
     });
   }
-
-  revalidatePath(`/entries/${fragment.scene.entryId}`);
 }
