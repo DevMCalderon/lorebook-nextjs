@@ -267,6 +267,109 @@ test("opens a scene from its entry and persists its edits after navigating and r
   }
 });
 
+test("new fragments appear immediately and persist after editing", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+
+  const entryName = `E2E scene optimistic entry ${Date.now()}`;
+  const entryId = await createEntryFixture(entryName);
+  const sceneName = `${entryName} scene`;
+  const sceneId = await createSceneFixture(entryId, sceneName);
+
+  try {
+    await page.goto(`/entries/${entryId}/scenes/${sceneId}`);
+
+    const fragmentTitles = page.getByRole("textbox", {
+      name: "Fragment title",
+    });
+    await expect(fragmentTitles).toHaveCount(1);
+
+    const newFragmentButton = page.getByRole("button", {
+      name: "New fragment",
+    });
+
+    // Dos clics seguidos: cada tarjeta aparece sin esperar a que el servidor
+    // termine de crear la anterior.
+    await newFragmentButton.click();
+    await expect(fragmentTitles).toHaveCount(2);
+    await newFragmentButton.click();
+    await expect(fragmentTitles).toHaveCount(3);
+
+    // La más reciente queda arriba.
+    await fragmentTitles.nth(0).fill("Second new fragment");
+    await fragmentTitles.nth(1).fill("First new fragment");
+
+    const editors = page.locator(".bn-editor");
+    await editors.nth(0).click();
+    await page.keyboard.type("Second new fragment text");
+    await editors.nth(1).click();
+    await page.keyboard.type("First new fragment text");
+
+    const status = page.getByRole("status");
+    await expect(status).toHaveAttribute("data-save-status", "saved", {
+      timeout: 10_000,
+    });
+
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page).toHaveURL(new RegExp(`/entries/${entryId}$`));
+
+    const sceneListItem = page
+      .getByRole("region", { name: "Scenes" })
+      .getByRole("listitem")
+      .filter({ hasText: sceneName });
+    await expect(sceneListItem.getByText("3 fragments")).toBeVisible();
+    await sceneListItem.getByRole("link").click();
+    await expect(page).toHaveURL(
+      new RegExp(`/entries/${entryId}/scenes/${sceneId}$`),
+    );
+
+    await expect(fragmentTitles).toHaveCount(3);
+    await page.reload();
+    await expect(fragmentTitles).toHaveCount(3);
+
+    // El orden entre los dos fragments nuevos depende de createdAt, así que
+    // comprobamos que ambos están arriba sin fijar cuál va primero.
+    const titleValues = await Promise.all(
+      (await fragmentTitles.all()).map((title) => title.inputValue()),
+    );
+    expect(titleValues.slice(0, 2).sort()).toEqual([
+      "First new fragment",
+      "Second new fragment",
+    ]);
+    expect(titleValues[2]).toBe("Initial fragment");
+
+    const editorTexts = await Promise.all(
+      (await page.locator(".bn-editor").all()).map((editor) =>
+        editor.innerText(),
+      ),
+    );
+    expect(editorTexts[0] + editorTexts[1]).toContain(
+      "First new fragment text",
+    );
+    expect(editorTexts[0] + editorTexts[1]).toContain(
+      "Second new fragment text",
+    );
+
+    const fragmentsResult = await database?.query(
+      `SELECT "title", "textFragment" FROM "fragments" WHERE "sceneId" = $1`,
+      [sceneId],
+    );
+    expect(fragmentsResult?.rowCount).toBe(3);
+    const fragmentsByTitle = Object.fromEntries(
+      (fragmentsResult?.rows ?? []).map((row) => [row.title, row.textFragment]),
+    );
+    expect(fragmentsByTitle["First new fragment"]).toContain(
+      "First new fragment text",
+    );
+    expect(fragmentsByTitle["Second new fragment"]).toContain(
+      "Second new fragment text",
+    );
+  } finally {
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+  }
+});
+
 test("old global scene routes are gone", async ({ page }) => {
   const scenesResponse = await page.goto("/scenes");
   expect(scenesResponse?.status()).toBe(404);
