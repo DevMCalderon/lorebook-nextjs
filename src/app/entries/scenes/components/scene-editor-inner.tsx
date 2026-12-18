@@ -3,7 +3,10 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Clapperboard, Plus, X } from "lucide-react";
-import { createFragment } from "@/app/entries/scenes/actions/fragment-actions";
+import {
+  createFragment,
+  updateFragment,
+} from "@/app/entries/scenes/actions/fragment-actions";
 import { updateSceneName } from "@/app/entries/scenes/actions/scene-actions";
 import type { FragmentData } from "@/app/entries/scenes/actions/scene-types";
 import { useRegisterNavigationGuard } from "@/components/navigation-guard";
@@ -30,6 +33,13 @@ export type SceneEditorProps = {
   initialFragments: FragmentData[];
 };
 
+type SceneFragment = {
+  localId: string;
+  serverId: string | null;
+  title: string;
+  content: FragmentData["content"];
+};
+
 export function SceneEditorInner({
   entryId,
   sceneId,
@@ -38,17 +48,24 @@ export function SceneEditorInner({
 }: SceneEditorProps) {
   const router = useRouter();
   const [name, setName] = useState(initialName);
-  const [fragments, setFragments] =
-    useState<FragmentData[]>(initialFragments);
+  const [fragments, setFragments] = useState<SceneFragment[]>(() =>
+    initialFragments.map((fragment) => ({
+      localId: fragment.id,
+      serverId: fragment.id,
+      title: fragment.title,
+      content: fragment.content,
+    })),
+  );
   const [fragmentStatuses, setFragmentStatuses] = useState<
     Record<string, SaveStatus>
   >({});
-  const [isCreatingFragment, setIsCreatingFragment] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const nameRef = useRef(initialName);
   const fragmentFlushesRef = useRef(new Map<string, () => Promise<void>>());
+  // Evita crear dos veces un fragment si se guarda antes de que llegue su id.
+  const createPromisesRef = useRef(new Map<string, Promise<string>>());
 
   async function saveSceneName() {
     await updateSceneName(sceneId, nameRef.current);
@@ -62,13 +79,13 @@ export function SceneEditorInner({
   );
 
   function registerFragmentFlush(
-    id: string,
+    localId: string,
     handle: FragmentEditorHandle | null,
   ) {
     if (handle) {
-      fragmentFlushesRef.current.set(id, handle.flush);
+      fragmentFlushesRef.current.set(localId, handle.flush);
     } else {
-      fragmentFlushesRef.current.delete(id);
+      fragmentFlushesRef.current.delete(localId);
     }
   }
 
@@ -80,20 +97,60 @@ export function SceneEditorInner({
     scheduleSave();
   }
 
-  async function handleNewFragment() {
-    if (isCreatingFragment || isNavigating) return;
+  function ensureFragmentCreated(
+    localId: string,
+    serverId: string | null,
+  ): Promise<string> {
+    if (serverId) return Promise.resolve(serverId);
 
-    setIsCreatingFragment(true);
+    const createPromises = createPromisesRef.current;
+    const existing = createPromises.get(localId);
+    if (existing) return existing;
+
+    const creation = createFragment(sceneId)
+      .then((fragment) => {
+        setFragments((current) =>
+          current.map((item) =>
+            item.localId === localId
+              ? { ...item, serverId: fragment.id }
+              : item,
+          ),
+        );
+        return fragment.id;
+      })
+      .catch((creationError: unknown) => {
+        // Sin la entrada, el próximo guardado vuelve a intentar la creación.
+        createPromises.delete(localId);
+        throw creationError;
+      });
+
+    createPromises.set(localId, creation);
+    return creation;
+  }
+
+  async function saveFragment(
+    localId: string,
+    serverId: string | null,
+    title: string,
+    content: FragmentData["content"],
+  ) {
+    const persistedId = await ensureFragmentCreated(localId, serverId);
+    await updateFragment(persistedId, title, content);
+  }
+
+  function handleNewFragment() {
+    if (isNavigating) return;
+
+    const localId = `local-${crypto.randomUUID()}`;
+    setFragments((current) => [
+      { localId, serverId: null, title: "", content: [] },
+      ...current,
+    ]);
     setError(null);
 
-    try {
-      const fragment = await createFragment(sceneId);
-      setFragments((current) => [fragment, ...current]);
-    } catch {
-      setError("Could not create the fragment.");
-    } finally {
-      setIsCreatingFragment(false);
-    }
+    void ensureFragmentCreated(localId, null).catch(() => {
+      setError("Could not create the fragment. Try again.");
+    });
   }
 
   async function flushAll() {
@@ -105,17 +162,22 @@ export function SceneEditorInner({
     ]);
   }
 
-  function handleFragmentStatusChange(id: string, nextStatus: SaveStatus) {
+  function handleFragmentStatusChange(
+    localId: string,
+    nextStatus: SaveStatus,
+  ) {
     setFragmentStatuses((current) =>
-      current[id] === nextStatus
+      current[localId] === nextStatus
         ? current
-        : { ...current, [id]: nextStatus },
+        : { ...current, [localId]: nextStatus },
     );
   }
 
   const saveStatus = combineSaveStatuses([
     nameStatus,
-    ...fragments.map((fragment) => fragmentStatuses[fragment.id] ?? "idle"),
+    ...fragments.map(
+      (fragment) => fragmentStatuses[fragment.localId] ?? "idle",
+    ),
   ]);
 
   useRegisterNavigationGuard({
@@ -179,10 +241,8 @@ export function SceneEditorInner({
         <div className="mt-3 flex items-center gap-2">
           <Button
             type="button"
-            onClick={() => {
-              void handleNewFragment();
-            }}
-            disabled={isCreatingFragment || isNavigating}
+            onClick={handleNewFragment}
+            disabled={isNavigating}
           >
             <Plus className="size-4" />
             New fragment
@@ -201,12 +261,22 @@ export function SceneEditorInner({
           ) : (
             fragments.map((fragment) => (
               <FragmentEditor
-                key={fragment.id}
-                ref={(handle) => registerFragmentFlush(fragment.id, handle)}
+                key={fragment.localId}
+                ref={(handle) =>
+                  registerFragmentFlush(fragment.localId, handle)
+                }
                 fragment={fragment}
+                onSave={(title, content) =>
+                  saveFragment(
+                    fragment.localId,
+                    fragment.serverId,
+                    title,
+                    content,
+                  )
+                }
                 onError={setError}
                 onStatusChange={(status) =>
-                  handleFragmentStatusChange(fragment.id, status)
+                  handleFragmentStatusChange(fragment.localId, status)
                 }
               />
             ))

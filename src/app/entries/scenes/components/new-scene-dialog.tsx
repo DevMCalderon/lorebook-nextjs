@@ -2,7 +2,10 @@
 
 import { useCallback, useRef, useState, type ChangeEvent } from "react";
 import { Plus } from "lucide-react";
-import { createFragment } from "@/app/entries/scenes/actions/fragment-actions";
+import {
+  createFragment,
+  updateFragment,
+} from "@/app/entries/scenes/actions/fragment-actions";
 import {
   createScene,
   updateSceneName,
@@ -235,6 +238,9 @@ export function NewSceneDialog({
                   key={fragment.id}
                   ref={(handle) => registerFragmentFlush(fragment.id, handle)}
                   fragment={fragment}
+                  onSave={(title, content) =>
+                    updateFragment(fragment.id, title, content)
+                  }
                   onError={setError}
                 />
               ))

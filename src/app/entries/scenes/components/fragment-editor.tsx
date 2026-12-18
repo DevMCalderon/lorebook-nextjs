@@ -9,8 +9,6 @@ import {
   type Ref,
 } from "react";
 import type { Block } from "@blocknote/core";
-import { updateFragment } from "@/app/entries/scenes/actions/fragment-actions";
-import type { FragmentData } from "@/app/entries/scenes/actions/scene-types";
 import { AppBlockNoteView } from "@/components/blocknote/app-blocknote-view";
 import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";
 import { Card } from "@/components/ui/card";
@@ -25,7 +23,11 @@ export type FragmentEditorHandle = {
 };
 
 type Props = {
-  fragment: FragmentData;
+  fragment: {
+    title: string;
+    content: Block[];
+  };
+  onSave: (title: string, content: Block[]) => Promise<void>;
   onError: (message: string | null) => void;
   onStatusChange?: (status: SaveStatus) => void;
   ref?: Ref<FragmentEditorHandle>;
@@ -33,6 +35,7 @@ type Props = {
 
 export function FragmentEditor({
   fragment,
+  onSave,
   onError,
   onStatusChange,
   ref,
@@ -43,7 +46,7 @@ export function FragmentEditor({
 
   const { status, scheduleSave, flush } = useDebouncedSave(
     async () => {
-      await updateFragment(fragment.id, titleRef.current, contentRef.current);
+      await onSave(titleRef.current, contentRef.current);
     },
     { onError: () => onError("Could not save the fragment.") },
   );
