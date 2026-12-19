@@ -1,11 +1,10 @@
 // Bloques de la sección nueva que se inserta al inicio de una entry:
-// un heading nivel 4 sin título (solo conserva su prefijo markdown) y el
-// párrafo vacío donde se escribe el contenido de esa sección.
+// un heading del nivel elegido por el usuario, sin título (solo conserva su
+// prefijo markdown), y el párrafo vacío donde se escribe el contenido.
 import type { PartialBlock } from "@blocknote/core";
 import { entryEditorSchema } from "@/components/entry-editor-schema";
 import { getHeadingPrefix } from "@/lib/heading-prefix";
-
-export const NEW_SECTION_HEADING_LEVEL = 4;
+import type { SectionHeadingLevel } from "@/lib/section-heading-levels";
 
 export type EntryPartialBlock = PartialBlock<
   typeof entryEditorSchema.blockSchema,
@@ -13,14 +12,16 @@ export type EntryPartialBlock = PartialBlock<
   typeof entryEditorSchema.styleSchema
 >;
 
-export function createNewSectionBlocks(): EntryPartialBlock[] {
+export function createNewSectionBlocks(
+  level: SectionHeadingLevel,
+): EntryPartialBlock[] {
   return [
     {
       type: "heading",
-      props: { level: NEW_SECTION_HEADING_LEVEL },
+      props: { level },
       // El prefijo forma parte del texto del heading en este proyecto; usar
-      // getHeadingPrefix evita duplicar el literal "#### ".
-      content: getHeadingPrefix(NEW_SECTION_HEADING_LEVEL),
+      // getHeadingPrefix evita duplicar los literales "# ", "## ", etc.
+      content: getHeadingPrefix(level),
     },
     {
       type: "paragraph",

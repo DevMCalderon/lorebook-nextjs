@@ -37,6 +37,7 @@ import {
 import { SaveStatusIndicator } from "@/components/save-status-indicator";
 import { useDebouncedSave } from "@/hooks/use-debounced-save";
 import type { EntryListItem } from "@/lib/entry-tree";
+import type { SectionHeadingLevel } from "@/lib/section-heading-levels";
 import { hasPendingSave } from "@/lib/save-status";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
@@ -64,6 +65,7 @@ type Props = {
   parentCandidates?: ParentCandidate[];
   entries?: EntryListItem[];
   initialScenes?: SceneListItem[];
+  initialSectionHeadingLevel: SectionHeadingLevel;
 };
 
 const DOUBLE_TAP_DELAY_MS = 300;
@@ -101,6 +103,7 @@ export function EntryEditorInner({
   parentCandidates = [],
   entries,
   initialScenes = [],
+  initialSectionHeadingLevel,
 }: Props) {
   const router = useRouter();
   const [name, setName] = useState(initialName ?? "");
@@ -271,7 +274,7 @@ export function EntryEditorInner({
     if (!firstBlock) return;
 
     const [newHeading] = editor.insertBlocks(
-      createNewSectionBlocks(),
+      createNewSectionBlocks(initialSectionHeadingLevel),
       firstBlock,
       "before",
     );
