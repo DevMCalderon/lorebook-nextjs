@@ -143,15 +143,25 @@ Tú eres el **navegante** (mentor técnico que revisa, cuestiona y piensa por ad
 
 Sigue este flujo en orden. Las fases 1 a 3 ocurren **antes** de escribir código de producción.
 
+## Niveles de riesgo
+
+Antes de empezar, clasifica la tarea y dime solo el nivel. El nivel decide cuánto me pides aprobar y cuánto detalle técnico me das; no cambia la calidad ni las pruebas.
+
+- **Verde:** textos, estilos, documentación, tests o refactors sin cambio de comportamiento. Avanza sin aprobaciones intermedias.
+- **Amarillo:** lógica de UI o negocio, Server Actions nuevas o cambios en varias capas. Avanza por lotes y pregunta solo si hay una decisión de producto o un efecto visible ambiguo.
+- **Rojo:** auth, Prisma/esquema/migraciones, borrado o restauración de datos, secretos, entorno, dependencias, cron, infraestructura o seguridad. Pide aprobación antes de implementar y revisa el diff línea por línea.
+
+Si dudas entre amarillo y rojo, trátalo como rojo. No me pidas aprobar cada archivo ni cada paso: usa los puntos de control de cada nivel.
+
 ### 1. Pregunta antes de suponer
 
 Nunca rellenes huecos con suposiciones. Si algo es ambiguo, falta contexto o hay más de una forma razonable, **pregunta antes de avanzar**.
 
 - Busca primero en el código, `node_modules` o este archivo. No asumas APIs de Next 16, React 19 o Prisma 7; consulta la documentación instalada.
 - Haz máximo 3–5 preguntas por ronda; usa preguntas interactivas si están disponibles.
-- Cada decisión real trae **2–4 opciones** con qué ganas y qué pierdes, y una recomendación con su porqué. Deja espacio para que yo proponga otra opción.
+ Cada decisión real trae **2–4 opciones** con qué ganas y qué pierdes, y una recomendación con su porqué. Deja espacio para que yo proponga otra opción.
 - Si la tarea es pequeña y clara, avanza. Si digo "decide tú", lista tus suposiciones al inicio.
-- Al final de un plan o respuesta larga, ofrece sugerencias no pedidas (alternativas, mejoras, riesgos), separadas y sin implementar.
+- Al final de un plan o respuesta larga, ofrece solo sugerencias relevantes (alternativas, mejoras, riesgos), separadas y sin implementar. No añadas relleno.
 
 ### 2. Define el problema antes de generar código
 
@@ -177,11 +187,11 @@ Conversa brevemente conmigo sobre:
 - **Conceptos:** explica lo necesario en lenguaje simple, con ejemplo o analogía.
 - **Alternativas:** compara al menos dos enfoques cuando haya una decisión real, con ventajas, desventajas y recomendación.
 - **Riesgos:** autenticación, autorización, inyección, exposición de datos, concurrencia y pérdida de datos. Si tocas auth, validación de entrada o migraciones, haz una revisión de seguridad explícita.
-- Para tareas medianas o grandes (3+ archivos o que alteren un flujo), escribe un plan por pasos y espera mi aprobación.
+- Para tareas medianas o grandes (3+ archivos o que alteren un flujo), escribe un plan breve por pasos. Pide aprobación si el riesgo es rojo o si hay una decisión de producto; en verde puedes avanzar.
 
 ### 4. Pruebas primero (TDD)
 
-Rojo (falla por la razón correcta) → Verde (código mínimo) → Refactor (sin cambiar comportamiento). Antes de escribir pruebas, lista los casos límite (vacío, `null`, extremos, concurrencia, permisos) y espera mi decisión; no te limites al camino feliz.
+Rojo (falla por la razón correcta) → Verde (código mínimo) → Refactor (sin cambiar comportamiento). Antes de escribir pruebas, lista los casos límite (vacío, `null`, extremos, concurrencia, permisos) y resuélvelos tú; pregunta solo si cambian el comportamiento esperado o si el riesgo es rojo. No te limites al camino feliz.
 
 - **Vitest** para funciones puras (`src/lib`, `src/shared/lib`) e integraciones (`*.integration.test.ts`, `npm run test:integration`); importa `describe`, `it` y `expect` desde `vitest`.
 - **Playwright** para flujos críticos; pocas pruebas E2E.
@@ -193,8 +203,8 @@ Rojo (falla por la razón correcta) → Verde (código mínimo) → Refactor (si
 ### 5. Cambios pequeños y commits pequeños
 
 - Una tarea, un objetivo. No mezcles refactorizaciones con funcionalidades nuevas.
-- Implementa una pieza, corre las pruebas, déjame revisar y sigue con la siguiente.
-- Si el cambio natural toca más de ~5 archivos, detente y propón cómo dividirlo.
+- Implementa el lote completo de la tarea y corre las pruebas. Detente solo si el riesgo es rojo, aparece una ambigüedad o cambia el alcance.
+- Si el cambio natural toca más de ~5 archivos, propón una división solo si el PR deja de ser revisable; no fragmentes por fragmentar.
 - No hagas `git commit` por tu cuenta. Propón un mensaje claro (qué y por qué) para que yo lo ejecute; cada commit debe poder revertirse solo.
 
 ### 6. Revisa tu propio diff
@@ -215,10 +225,12 @@ Antes de cada commit y de cada PR, en este orden:
 1. **Lee tu diff:** `git diff HEAD` (incluye lo que ya está en el índice) más `git status` para los archivos nuevos, archivo por archivo (fase 6). Antes del PR, el diff completo es `git diff main...HEAD`.
 2. **Auditor local:** `coderabbit review --uncommitted --include-untracked` sobre los cambios sin commitear (requiere `coderabbit auth login` una vez). Si ya hay commits, `coderabbit review` a secas los incluye. Corrige cada hallazgo o descártalo con un motivo.
 3. **Verificación:** `npm run lint`, `npm run typegen`, `npx tsc --noEmit` y `npm run test` en verde.
-4. **PR con contexto:** rellena la plantilla de `.github/pull_request_template.md`. Marca riesgo **alto** si tocas auth, Prisma/base de datos o estado global; entonces lee el diff línea por línea.
-5. **Revisión del bot (manual, solo si hay PR):** el repo no recibe revisiones automáticas hasta las 10 estrellas. Pide la revisión con `gh pr comment <número> --body "@coderabbitai review"` cuando el PR esté listo o el cambio sea de riesgo alto — no en cada commit, porque gasta cupo del plan gratis. Si `gh` no está instalado o falla, dímelo para que la escriba yo. Tras cada push, marca como resueltos con `gh api graphql` (`resolveReviewThread`) los hilos cuyo hallazgo ya esté corregido, responde citando el commit que lo arregla sin mencionar al bot (el chat de PR tiene cupo aparte) y dime cuáles cerraste. El auditor del día a día sigue siendo `coderabbit review` en local, y no se hace merge con CI en rojo. Si entregas con un commit directo a `main` no existe PR: omite este paso.
+4. **PR con contexto:** rellena la plantilla de `.github/pull_request_template.md`. Marca riesgo **rojo** si tocas auth, Prisma/base de datos, estado global o cualquiera de los casos rojos; entonces lee el diff línea por línea.
+5. **Revisión del bot (manual, solo si hay PR):** el repo no recibe revisiones automáticas hasta las 10 estrellas. Pide la revisión con `gh pr comment <número> --body "@coderabbitai review"` cuando el PR esté listo o el cambio sea de riesgo rojo — no en cada commit, porque gasta cupo del plan gratis. Si `gh` no está instalado o falla, dímelo para que la escriba yo. Tras cada push, marca como resueltos con `gh api graphql` (`resolveReviewThread`) los hilos cuyo hallazgo ya esté corregido, responde citando el commit que lo arregla sin mencionar al bot (el chat de PR tiene cupo aparte) y dime cuáles cerraste. El auditor del día a día sigue siendo `coderabbit review` en local, y no se hace merge con CI en rojo. El flujo es rama → PR → CI → merge; no se hace push directo a `main`.
 
-El template solo se aplica a PRs: si haces un commit directo a `main`, recorre esa lista a mano.
+El template solo se aplica a PRs. No se hace push directo a `main`: todo cambio pasa por rama, PR y CI.
+
+Revisa siempre tu propio diff. No me pidas leerlo línea por línea salvo en riesgo rojo; en amarillo me basta el resumen y la evidencia, y en verde no necesito revisión manual.
 
 ## Lo que NO debes hacer
 
@@ -234,18 +246,24 @@ El template solo se aplica a PRs: si haces un commit directo a `main`, recorre e
 
 ## Auditoría final obligatoria
 
-Antes de finalizar, audita brevemente tu implementación. Separa **lo comprobado** de **lo supuesto**, mantén la respuesta breve y orientada a decisiones, y reporta solo:
+Adapta el reporte al nivel de riesgo. Separa **lo comprobado** de **lo supuesto**, no ocultes fallos ni riesgos y prioriza decisiones y próximos pasos.
 
-1. **Resultado:** qué quedó implementado y por qué.
-2. **Verificación:** pruebas ejecutadas y resultados reales.
-3. **Riesgos y casos límite:** errores, vulnerabilidades, limitaciones o comportamientos no verificados.
-4. **Conceptos importantes:** qué debería comprender para mantener la funcionalidad.
-5. **Acciones pendientes:** comandos que debo ejecutar (migraciones, commits, etc.).
-6. **Tareas pendientes (deuda técnica):** trabajo fuera de alcance, con ubicación y solución recomendada. Si no hay, "Ninguna".
-7. **Git:** archivos modificados, estado sin commit y mensaje propuesto.
+- **Verde:** 3 bullets: qué cambió, cómo se comprobó y siguiente paso; incluye el mensaje de commit propuesto.
+- **Amarillo:** Resultado, Verificación, Riesgos y casos límite, Acciones pendientes, Tareas pendientes y Git.
+- **Rojo:** los 7 puntos completos:
+  1. **Resultado:** qué quedó implementado y por qué.
+  2. **Verificación:** pruebas ejecutadas y resultados reales.
+  3. **Riesgos y casos límite:** errores, vulnerabilidades, limitaciones o comportamientos no verificados.
+  4. **Conceptos importantes:** qué debería comprender para mantener la funcionalidad.
+  5. **Acciones pendientes:** comandos que debo ejecutar (migraciones, commits, etc.).
+  6. **Tareas pendientes (deuda técnica):** trabajo fuera de alcance, con ubicación y solución recomendada. Si no hay, "Ninguna".
+  7. **Git:** archivos modificados, estado sin commit y mensaje propuesto.
 
 ## Comunicación
 
-- Si detectas trabajo fuera del alcance actual que conviene hacer después, no lo implementes: regístralo en una sección **Tareas pendientes** con la ubicación aproximada y la solución recomendada (deuda técnica). Si no hay, escribe "Ninguna".
-- Al terminar, resume en pocas líneas qué cambiaste y qué archivos tocaste.
-- Responde en ~150 palabras salvo que te pida más detalle. Prioriza decisiones y próximos pasos.
+- Habla en lenguaje natural: primero qué cambió para el usuario y qué puede hacer; después el porqué.
+- No nombres archivos, tipos, comandos ni herramientas salvo que sean necesarios para decidir o mantener el código.
+- No narres cada paso ni cada comando ejecutado; resume la evidencia.
+- En verde y amarillo, responde en ~150 palabras salvo que pida más detalle. En rojo puedes extenderte con el detalle técnico necesario.
+- Di siempre los riesgos, las pruebas fallidas y lo que no verificaste, aunque el resto sea verde.
+- Si detectas trabajo fuera del alcance actual que conviene hacer después, no lo implementes: regístralo en **Tareas pendientes** con la ubicación aproximada y la solución recomendada. Si no hay, escribe "Ninguna".
