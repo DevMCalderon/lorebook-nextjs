@@ -20,6 +20,8 @@ import {
   setEntryParent,
   updateEntry,
 } from "@/app/entries/actions/entry-actions";
+import { SectionHeadingButton } from "@/components/section-heading-button";
+import { updateSectionHeadingLevel } from "@/app/entries/actions/user-preference-actions";
 import { Input } from "@/components/ui/input";
 import {
   EntryParentSelect,
@@ -47,7 +49,6 @@ import {
   Eye,
   EllipsisVertical,
   Pencil,
-  Plus,
   Redo2,
   RotateCcwClock,
   Search,
@@ -115,6 +116,13 @@ export function EntryEditorInner({
   const [parentId, setParentId] = useState<string | null>(initialParentId);
   const [parentError, setParentError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [sectionHeadingLevel, setSectionHeadingLevel] =
+    useState(initialSectionHeadingLevel);
+  const [sectionHeadingLevelError, setSectionHeadingLevelError] = useState<
+    string | null
+  >(null);
+  const [isSavingSectionHeadingLevel, setIsSavingSectionHeadingLevel] =
+    useState(false);
 
   // Estado con el id, solo para dibujar en pantalla (por ejemplo, mostrar el botón de historial).
   // Empieza con el id que llega por props (undefined si la ficha es nueva).
@@ -215,6 +223,30 @@ export function EntryEditorInner({
     }
   }
 
+  // El estado se actualiza al instante (optimista) y se revierte si la acción
+  // no consigue guardar la preferencia en la base.
+  async function handleSectionHeadingLevelChange(
+    nextLevel: SectionHeadingLevel,
+  ) {
+    if (nextLevel === sectionHeadingLevel) return;
+
+    const previousLevel = sectionHeadingLevel;
+    setSectionHeadingLevel(nextLevel);
+    setSectionHeadingLevelError(null);
+    setIsSavingSectionHeadingLevel(true);
+
+    const result = await updateSectionHeadingLevel(nextLevel);
+
+    if (!isMountedRef.current) return;
+
+    setIsSavingSectionHeadingLevel(false);
+
+    if (!result.ok) {
+      setSectionHeadingLevel(previousLevel);
+      setSectionHeadingLevelError(result.error);
+    }
+  }
+
   function handleNameChange(e: React.ChangeEvent<HTMLInputElement>) {
     const value = e.target.value;
     setName(value); // actualiza lo que se VE en pantalla
@@ -274,7 +306,7 @@ export function EntryEditorInner({
     if (!firstBlock) return;
 
     const [newHeading] = editor.insertBlocks(
-      createNewSectionBlocks(initialSectionHeadingLevel),
+      createNewSectionBlocks(sectionHeadingLevel),
       firstBlock,
       "before",
     );
@@ -503,18 +535,21 @@ export function EntryEditorInner({
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-lg font-bold flex items-center gap-2"><FileText className="size-4" /> Entry content:</h2>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Insert section at top"
-                title="Insert section at top"
-                className="button"
+              <SectionHeadingButton
+                level={sectionHeadingLevel}
                 disabled={!isEditing}
-                onClick={handleInsertSectionAtTop}
-              >
-                <Plus className="size-4" aria-hidden="true" />
-              </Button>
+                isSavingLevel={isSavingSectionHeadingLevel}
+                onInsert={handleInsertSectionAtTop}
+                onLevelChange={(nextLevel) => {
+                  void handleSectionHeadingLevelChange(nextLevel);
+                }}
+              />
             </div>
+            {sectionHeadingLevelError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {sectionHeadingLevelError}
+              </p>
+            ) : null}
             <AppBlockNoteView editor={editor} editable={isEditing} />
           </div>
         </Container>
