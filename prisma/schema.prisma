@@ -130,8 +130,22 @@ model User {
   accounts      Account[]
   sessions      Session[]
   entries       Entry[]
+  preferences   UserPreference?
 
   @@map("users")
+}
+
+// Preferencias por usuario (compartidas entre dispositivos). La fila puede no
+// existir todavía: la primera escritura hace upsert.
+model UserPreference {
+  userId              String   @id
+  sectionHeadingLevel Int      @default(4)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
 }
 
 model VerificationToken {
