@@ -21,7 +21,6 @@ import {
   updateEntry,
 } from "@/app/entries/actions/entry-actions";
 import { SectionHeadingButton } from "@/components/section-heading-button";
-import { updateSectionHeadingLevel } from "@/app/entries/actions/user-preference-actions";
 import { Input } from "@/components/ui/input";
 import {
   EntryParentSelect,
@@ -38,6 +37,7 @@ import {
 } from "@/components/navigation-guard";
 import { SaveStatusIndicator } from "@/components/save-status-indicator";
 import { useDebouncedSave } from "@/hooks/use-debounced-save";
+import { useSectionHeadingLevel } from "@/hooks/use-section-heading-level";
 import type { EntryListItem } from "@/lib/entry-tree";
 import type { SectionHeadingLevel } from "@/lib/section-heading-levels";
 import { hasPendingSave } from "@/lib/save-status";
@@ -116,13 +116,12 @@ export function EntryEditorInner({
   const [parentId, setParentId] = useState<string | null>(initialParentId);
   const [parentError, setParentError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [sectionHeadingLevel, setSectionHeadingLevel] =
-    useState(initialSectionHeadingLevel);
-  const [sectionHeadingLevelError, setSectionHeadingLevelError] = useState<
-    string | null
-  >(null);
-  const [isSavingSectionHeadingLevel, setIsSavingSectionHeadingLevel] =
-    useState(false);
+  const {
+    level: sectionHeadingLevel,
+    error: sectionHeadingLevelError,
+    isSaving: isSavingSectionHeadingLevel,
+    changeLevel: handleSectionHeadingLevelChange,
+  } = useSectionHeadingLevel(initialSectionHeadingLevel);
 
   // Estado con el id, solo para dibujar en pantalla (por ejemplo, mostrar el botón de historial).
   // Empieza con el id que llega por props (undefined si la ficha es nueva).
@@ -220,30 +219,6 @@ export function EntryEditorInner({
       parentIdRef.current = previous;
       setParentId(previous);
       setParentError(result.error);
-    }
-  }
-
-  // El estado se actualiza al instante (optimista) y se revierte si la acción
-  // no consigue guardar la preferencia en la base.
-  async function handleSectionHeadingLevelChange(
-    nextLevel: SectionHeadingLevel,
-  ) {
-    if (nextLevel === sectionHeadingLevel) return;
-
-    const previousLevel = sectionHeadingLevel;
-    setSectionHeadingLevel(nextLevel);
-    setSectionHeadingLevelError(null);
-    setIsSavingSectionHeadingLevel(true);
-
-    const result = await updateSectionHeadingLevel(nextLevel);
-
-    if (!isMountedRef.current) return;
-
-    setIsSavingSectionHeadingLevel(false);
-
-    if (!result.ok) {
-      setSectionHeadingLevel(previousLevel);
-      setSectionHeadingLevelError(result.error);
     }
   }
 

@@ -9,6 +9,9 @@ export type SectionHeadingLevel = (typeof SECTION_HEADING_LEVELS)[number];
 
 export const DEFAULT_SECTION_HEADING_LEVEL: SectionHeadingLevel = 4;
 
+export const SECTION_HEADING_LEVEL_SAVE_ERROR =
+  "Could not save the heading level. Please try again.";
+
 export const sectionHeadingLevelSchema = z.literal(SECTION_HEADING_LEVELS);
 
 export function isSectionHeadingLevel(

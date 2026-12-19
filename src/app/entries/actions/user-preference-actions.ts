@@ -4,7 +4,10 @@
 // Es una preferencia del usuario, así que se comparte entre dispositivos.
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/require-user-id";
-import { sectionHeadingLevelSchema } from "@/lib/section-heading-levels";
+import {
+  SECTION_HEADING_LEVEL_SAVE_ERROR,
+  sectionHeadingLevelSchema,
+} from "@/lib/section-heading-levels";
 
 export type UpdateSectionHeadingLevelResult =
   | { ok: true }
@@ -28,7 +31,7 @@ export async function updateSectionHeadingLevel(
       update: { sectionHeadingLevel: parsedLevel.data },
     });
   } catch {
-    return { ok: false, error: "Could not save the heading level." };
+    return { ok: false, error: SECTION_HEADING_LEVEL_SAVE_ERROR };
   }
 
   return { ok: true };
