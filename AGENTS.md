@@ -248,5 +248,4 @@ Antes de finalizar, audita brevemente tu implementación. Separa **lo comprobado
 
 - Si detectas trabajo fuera del alcance actual que conviene hacer después, no lo implementes: regístralo en una sección **Tareas pendientes** con la ubicación aproximada y la solución recomendada (deuda técnica). Si no hay, escribe "Ninguna".
 - Al terminar, resume en pocas líneas qué cambiaste y qué archivos tocaste.
-- Si el cambio toca 3 o más archivos o altera un flujo, muestra un diagrama breve (texto o Mermaid) con los archivos implicados y el orden de ejecución. Si es un cambio puntual, descríbelo en una línea. No inventes el flujo: si no lo verificaste, dilo.
 - Responde en ~150 palabras salvo que te pida más detalle. Prioriza decisiones y próximos pasos.
