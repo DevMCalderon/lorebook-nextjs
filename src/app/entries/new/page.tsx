@@ -2,6 +2,7 @@ import { EntryEditor } from "@/components/entry-editor";
 import type { Metadata } from "next";
 import { Navbar } from "@/components/navbar";
 import { getEntries } from "@/app/entries/actions/entry-actions";
+import { getSectionHeadingLevel } from "@/lib/user-preferences";
 import { getParentCandidates } from "@/lib/entry-tree";
 
 export const metadata: Metadata = {
@@ -14,7 +15,10 @@ export default async function NewEntryPage({
   searchParams: Promise<{ parentId?: string }>;
 }) {
   const { parentId } = await searchParams;
-  const entries = await getEntries();
+  const [entries, sectionHeadingLevel] = await Promise.all([
+    getEntries(),
+    getSectionHeadingLevel(),
+  ]);
   const parentCandidates = getParentCandidates(entries);
   const initialParentId =
     parentId && entries.some((entry) => entry.id === parentId)
@@ -31,6 +35,7 @@ export default async function NewEntryPage({
         initialParentId={initialParentId}
         parentCandidates={parentCandidates}
         entries={entries}
+        initialSectionHeadingLevel={sectionHeadingLevel}
       />
     </>
   );

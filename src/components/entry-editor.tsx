@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import type { Block } from "@blocknote/core";
 import type { SceneListItem } from "@/app/entries/scenes/actions/scene-types";
 import type { EntryListItem } from "@/lib/entry-tree";
+import type { SectionHeadingLevel } from "@/lib/section-heading-levels";
 
 const EntryEditorInner = dynamic(
   () => import("./entry-editor-inner").then((mod) => mod.EntryEditorInner),
@@ -23,6 +24,7 @@ type Props = {
   parentCandidates?: ParentCandidate[];
   entries?: EntryListItem[];
   initialScenes?: SceneListItem[];
+  initialSectionHeadingLevel: SectionHeadingLevel;
 };
 
 export function EntryEditor(props: Props) {

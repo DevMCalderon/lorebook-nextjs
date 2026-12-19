@@ -3,6 +3,7 @@ import { getEntries, getEntry } from "@/app/entries/actions/entry-actions";
 import { getScenes } from "@/app/entries/scenes/actions/scene-actions";
 import { EntryEditor } from "@/components/entry-editor";
 import { getParentCandidates } from "@/lib/entry-tree";
+import { getSectionHeadingLevel } from "@/lib/user-preferences";
 import type { Block } from "@blocknote/core";
 import type { Metadata } from "next";
 import { Navbar } from "@/components/navbar";
@@ -24,10 +25,11 @@ export default async function EntryPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const [entry, entries, scenes] = await Promise.all([
+  const [entry, entries, scenes, sectionHeadingLevel] = await Promise.all([
     getEntry(id),
     getEntries(),
     getScenes(id),
+    getSectionHeadingLevel(),
   ]);
 
   if (!entry) notFound();
@@ -44,6 +46,7 @@ export default async function EntryPage({
         parentCandidates={getParentCandidates(entries, entry.id)}
         entries={entries}
         initialScenes={scenes}
+        initialSectionHeadingLevel={sectionHeadingLevel}
       />
     </>
   );
