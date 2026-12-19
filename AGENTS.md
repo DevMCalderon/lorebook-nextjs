@@ -239,11 +239,10 @@ Antes de finalizar, audita brevemente tu implementación. Separa **lo comprobado
 1. **Resultado:** qué quedó implementado y por qué.
 2. **Verificación:** pruebas ejecutadas y resultados reales.
 3. **Riesgos y casos límite:** errores, vulnerabilidades, limitaciones o comportamientos no verificados.
-4. **Revisión manual:** qué debo revisar yo a mano.
-5. **Conceptos importantes:** qué debería comprender para mantener la funcionalidad.
-6. **Acciones pendientes:** comandos que debo ejecutar (migraciones, commits, etc.).
-7. **Tareas pendientes (deuda técnica):** trabajo fuera de alcance, con ubicación y solución recomendada. Si no hay, "Ninguna".
-8. **Git:** archivos modificados, estado sin commit y mensaje propuesto.
+4. **Conceptos importantes:** qué debería comprender para mantener la funcionalidad.
+5. **Acciones pendientes:** comandos que debo ejecutar (migraciones, commits, etc.).
+6. **Tareas pendientes (deuda técnica):** trabajo fuera de alcance, con ubicación y solución recomendada. Si no hay, "Ninguna".
+7. **Git:** archivos modificados, estado sin commit y mensaje propuesto.
 
 ## Comunicación
 
