@@ -7,6 +7,7 @@ export const MAX_SYNC_UPDATE_BYTES = 1024 * 1024;
 export const MAX_SYNC_STATE_VECTOR_BYTES = 64 * 1024;
 export const MAX_SYNC_SEED_BLOCKS = 10_000;
 export const MAX_AWARENESS_BYTES = 64 * 1024;
+export const MAX_SYNC_REQUEST_BYTES = 4 * 1024 * 1024;
 
 const BASE64_PATTERN =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
@@ -23,7 +24,7 @@ export function encodeBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export function decodeBase64(value: string): Uint8Array {
+export function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
   if (!BASE64_PATTERN.test(value)) {
     throw new Error("Invalid base64 value");
   }
@@ -85,6 +86,13 @@ export const syncRequestSchema = z.object({
   awareness: base64BytesSchema(MAX_AWARENESS_BYTES).optional(),
 });
 
+export const presencePeerSchema = z.object({
+  sessionId: z.string().min(1).max(128),
+  name: z.string().min(1).max(160),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  awareness: base64BytesSchema(MAX_AWARENESS_BYTES).optional(),
+});
+
 export const syncDocumentResponseSchema = z.object({
   documentId: z.string().min(1).max(64),
   version: z.number().int().nonnegative(),
@@ -95,13 +103,8 @@ export const syncDocumentResponseSchema = z.object({
 
 export const syncResponseSchema = z.object({
   documents: z.array(syncDocumentResponseSchema),
-});
-
-export const presencePeerSchema = z.object({
-  sessionId: z.string().min(1).max(128),
-  name: z.string().min(1).max(160),
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
-  awareness: base64BytesSchema(MAX_AWARENESS_BYTES).optional(),
+  peers: z.array(presencePeerSchema).optional(),
+  entryName: z.string().optional(),
 });
 
 export type SyncDocumentRequest = z.infer<typeof syncDocumentRequestSchema>;

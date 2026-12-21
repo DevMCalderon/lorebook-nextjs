@@ -9,6 +9,7 @@ export async function maybeSnapshot(
   userId: string,
   name: string,
   content: unknown,
+  ydoc: Uint8Array<ArrayBuffer> | null = null,
 ) {
   const ownedEntry = await prisma.entry.findFirst({
     where: { id: entryId, userId },
@@ -28,7 +29,7 @@ export async function maybeSnapshot(
 
   if (enoughTimePassed) {
     await prisma.entryVersion.create({
-      data: { entryId, name, content: content as object },
+      data: { entryId, name, content: content as object, ydoc },
     });
   }
 }

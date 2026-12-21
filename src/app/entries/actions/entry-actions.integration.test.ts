@@ -4,7 +4,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
-import { createEntry, deleteEntry, updateEntry } from "./entry-actions";
+import { createEntry, deleteEntry, updateEntry, updateEntryTitle } from "./entry-actions";
+import type { Block } from "@blocknote/core";
 
 const { authState, revalidatePathMock } = vi.hoisted(() => ({
   authState: { userId: "" },
@@ -124,5 +125,89 @@ describe("updateEntry", () => {
     const entry = await prisma.entry.findUnique({ where: { id: entryId } });
     expect(entry?.name).toBe("After update");
     expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("collaborative writes", () => {
+  it("createEntry seeds the Y.Doc and derives normalized plain text", async () => {
+    const content: Block[] = [
+      {
+        id: randomUUID(),
+        type: "heading",
+        props: {
+          backgroundColor: "default",
+          textColor: "default",
+          textAlignment: "left",
+          level: 2,
+          isToggleable: false,
+        },
+        content: [{ type: "text", text: "Título", styles: {} }],
+        children: [],
+      },
+    ];
+
+    const entryId = await createEntry("Seeded", content);
+    const entry = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+
+    expect(entry.ydoc).not.toBeNull();
+    expect(entry.docVersion).toBe(1);
+    expect(entry.plainText).toBe("## Título");
+  });
+
+  it("updateEntryTitle changes only the name and snapshots the previous Y.Doc", async () => {
+    const entryId = await createEntry("Before title", []);
+    const before = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+
+    await updateEntryTitle(entryId, "After title");
+
+    const after = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    expect(after.name).toBe("After title");
+    expect(after.ydoc).toEqual(before.ydoc);
+    expect(after.docVersion).toBe(before.docVersion);
+
+    const snapshot = await prisma.entryVersion.findFirstOrThrow({
+      where: { entryId },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(snapshot.name).toBe("Before title");
+    expect(snapshot.ydoc).toEqual(before.ydoc);
+  });
+
+  it("updateEntry regenerates the document and bumps its generation", async () => {
+    const entryId = await createEntry("Before replacement", []);
+    const before = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    const content: Block[] = [
+      {
+        id: randomUUID(),
+        type: "paragraph",
+        props: {
+          backgroundColor: "default",
+          textColor: "default",
+          textAlignment: "left",
+        },
+        content: [{ type: "text", text: "Nuevo contenido", styles: {} }],
+        children: [],
+      },
+    ];
+
+    await updateEntry(entryId, "After replacement", content);
+
+    const after = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    expect(after.name).toBe("After replacement");
+    expect(after.plainText).toBe("Nuevo contenido");
+    expect(after.docVersion).toBe(before.docVersion + 1);
+    expect(after.docGeneration).toBe(before.docGeneration + 1);
+    expect(after.ydoc).not.toBeNull();
+    expect(after.ydoc).not.toEqual(before.ydoc);
   });
 });

@@ -23,19 +23,27 @@ export function applyYjsUpdate(doc: Y.Doc, update: Uint8Array): void {
   Y.applyUpdate(doc, update);
 }
 
-export function encodeYjsState(doc: Y.Doc): Uint8Array {
-  return Y.encodeStateAsUpdate(doc);
+// Prisma tipa los Bytes como Uint8Array<ArrayBuffer>; copiamos para no
+// depender del buffer interno que devuelve Yjs.
+export function toBinaryBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  const copy = new Uint8Array(bytes.length);
+  copy.set(bytes);
+  return copy;
 }
 
-export function encodeYjsStateVector(doc: Y.Doc): Uint8Array {
-  return Y.encodeStateVector(doc);
+export function encodeYjsState(doc: Y.Doc): Uint8Array<ArrayBuffer> {
+  return toBinaryBytes(Y.encodeStateAsUpdate(doc));
+}
+
+export function encodeYjsStateVector(doc: Y.Doc): Uint8Array<ArrayBuffer> {
+  return toBinaryBytes(Y.encodeStateVector(doc));
 }
 
 export function encodeYjsDiff(
   doc: Y.Doc,
   stateVector: Uint8Array,
-): Uint8Array {
-  return Y.encodeStateAsUpdate(doc, stateVector);
+): Uint8Array<ArrayBuffer> {
+  return toBinaryBytes(Y.encodeStateAsUpdate(doc, stateVector));
 }
 
 export function readYDocBlocks(
