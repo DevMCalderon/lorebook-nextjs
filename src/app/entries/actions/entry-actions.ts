@@ -190,8 +190,8 @@ export async function updateEntry(id: string, name: string, content: Block[]) {
       content: seeded.blocks as object,
       plainText: seeded.plainText,
       ydoc: seeded.ydoc,
-      docVersion: current.docVersion + 1,
-      docGeneration: current.docGeneration + 1,
+      docVersion: { increment: 1 },
+      docGeneration: { increment: 1 },
     },
   });
 }

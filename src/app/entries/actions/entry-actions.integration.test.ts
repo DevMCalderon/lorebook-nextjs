@@ -210,4 +210,62 @@ describe("collaborative writes", () => {
     expect(after.ydoc).not.toBeNull();
     expect(after.ydoc).not.toEqual(before.ydoc);
   });
+
+  it("uses atomic counters when two replacements read the same state", async () => {
+    const entryId = await createEntry("Before concurrent", []);
+    const before = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+
+    // Fuerza dos reemplazos a partir de la misma lectura para comprobar que
+    // los contadores avanzan de forma atómica en la base y no se repiten.
+    const realFindFirst = prisma.entry.findFirst.bind(prisma.entry);
+    const findFirstSpy = vi
+      .spyOn(prisma.entry, "findFirst")
+      .mockImplementation(((args: { select?: unknown } | undefined) => {
+        if (args?.select) {
+          return realFindFirst(args as never);
+        }
+        return Promise.resolve(before);
+      }) as typeof prisma.entry.findFirst);
+
+    try {
+      await updateEntry(entryId, "First replacement", [
+        {
+          id: randomUUID(),
+          type: "paragraph",
+          props: {
+            backgroundColor: "default",
+            textColor: "default",
+            textAlignment: "left",
+          },
+          content: [{ type: "text", text: "First", styles: {} }],
+          children: [],
+        },
+      ]);
+      await updateEntry(entryId, "Second replacement", [
+        {
+          id: randomUUID(),
+          type: "paragraph",
+          props: {
+            backgroundColor: "default",
+            textColor: "default",
+            textAlignment: "left",
+          },
+          content: [{ type: "text", text: "Second", styles: {} }],
+          children: [],
+        },
+      ]);
+    } finally {
+      findFirstSpy.mockRestore();
+    }
+
+    const after = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    expect(after.name).toBe("Second replacement");
+    expect(after.plainText).toBe("Second");
+    expect(after.docVersion).toBe(before.docVersion + 2);
+    expect(after.docGeneration).toBe(before.docGeneration + 2);
+  });
 });
