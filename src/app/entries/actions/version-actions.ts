@@ -4,7 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/require-user-id";
 import type { Block } from "@blocknote/core";
 import { revalidatePath } from "next/cache";
-import { blocksToPlainText } from "@/lib/blocks";
+import {
+  loadEntryDocument,
+  seedEntryDocument,
+} from "@/lib/collaboration/entry-document";
 
 // Lista de snapshots guardadas de una ficha (sin el contenido completo, para que cargue rápido)
 export async function getEntryVersions(entryId: string) {
@@ -33,26 +36,63 @@ export async function restoreVersion(entryId: string, versionId: string) {
   });
   if (!current) throw new Error("entry not found.");
 
-  const versionBlocks = version.content as unknown as Block[];
-  const plainText = blocksToPlainText(versionBlocks);
+  let versionBlocks: Block[];
+  let restoredYdoc: Uint8Array<ArrayBuffer>;
+  let plainText: string;
+
+  try {
+    const restored = version.ydoc
+      ? loadEntryDocument(version.ydoc)
+      : seedEntryDocument(version.content as unknown as Block[]);
+    versionBlocks = restored.blocks;
+    restoredYdoc = restored.ydoc;
+    plainText = restored.plainText;
+  } catch {
+    throw new Error("version content is invalid.");
+  }
 
   // Guarda una snapshot de "justo antes de restaurar" y aplica el contenido en
-  // la misma transacción.
-  const [, updated] = await prisma.$transaction([
-    prisma.entryVersion.create({
+  // la misma transacción. La generación cambia para que los clientes abiertos
+  // descarten su estado local y adopten el documento restaurado.
+  await prisma.$transaction(async (transaction) => {
+    const latest = await transaction.entry.findFirst({
+      where: { id: entryId, userId, deletedAt: null },
+    });
+    if (!latest) throw new Error("entry not found.");
+
+    const nextGeneration = latest.docGeneration + 1;
+    const nextVersion = latest.docVersion + 1;
+    const updated = await transaction.entry.updateMany({
+      where: {
+        id: entryId,
+        userId,
+        deletedAt: null,
+        docVersion: latest.docVersion,
+        docGeneration: latest.docGeneration,
+      },
+      data: {
+        name: version.name,
+        content: versionBlocks as object,
+        plainText,
+        ydoc: restoredYdoc,
+        docVersion: nextVersion,
+        docGeneration: nextGeneration,
+      },
+    });
+
+    if (updated.count === 0) {
+      throw new Error("entry changed while restoring the version.");
+    }
+
+    await transaction.entryVersion.create({
       data: {
         entryId,
-        name: current.name,
-        content: current.content as object,
+        name: latest.name,
+        content: latest.content as object,
+        ydoc: latest.ydoc,
       },
-    }),
-    prisma.entry.updateMany({
-      where: { id: entryId, userId },
-      data: { name: version.name, content: version.content as object, plainText },
-    }),
-  ]);
-
-  if (updated.count === 0) throw new Error("entry not found.");
+    });
+  });
 
   revalidatePath("/");
   revalidatePath(`/entries/${entryId}`);
