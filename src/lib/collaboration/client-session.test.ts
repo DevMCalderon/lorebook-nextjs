@@ -1,0 +1,450 @@
+// Prueba el ciclo de vida de la sesión cliente: sincronización inicial,
+// siembra de entries antiguas, omisión de updates vacíos y reemplazo de
+// documento cuando cambia la generación.
+import type { Block } from "@blocknote/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EntryCollaborationClient } from "./client-session";
+import { seedEntryDocument } from "./entry-document";
+import {
+  createPresenceIdentity,
+  type PresenceIdentity,
+} from "./presence";
+import { encodeBase64, syncRequestSchema, syncResponseSchema } from "./protocol";
+import { encodeYjsState } from "./yjs-document";
+
+const defaultProps = {
+  backgroundColor: "default",
+  textColor: "default",
+  textAlignment: "left",
+} as const;
+
+function paragraph(text: string): Block {
+  return {
+    id: `paragraph-${text}`,
+    type: "paragraph",
+    props: { ...defaultProps },
+    content: [{ type: "text", text, styles: {} }],
+    children: [],
+  };
+}
+
+const identity: PresenceIdentity = createPresenceIdentity({
+  accountName: "Ana",
+  deviceLabel: "Chrome",
+  sessionId: "session-test",
+});
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function parseRequest(call: unknown) {
+  const init = (call as [string, RequestInit])[1];
+  return syncRequestSchema.parse(JSON.parse(String(init.body)));
+}
+
+function createClient(overrides: {
+  initialYdoc: Uint8Array | null;
+  initialContent: Block[];
+  initialVersion?: number;
+  initialGeneration?: number;
+  pollIntervalMs?: number;
+  onDocumentReplaced?: () => void;
+}) {
+  return new EntryCollaborationClient({
+    entryId: "entry-1",
+    initialYdoc: overrides.initialYdoc,
+    initialContent: overrides.initialContent,
+    initialVersion: overrides.initialVersion ?? 0,
+    initialGeneration: overrides.initialGeneration ?? 0,
+    initialName: "Entry",
+    identity,
+    pollIntervalMs: overrides.pollIntervalMs ?? 60_000,
+    onDocumentReplaced: overrides.onDocumentReplaced,
+  });
+}
+
+async function waitForDispose() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+beforeEach(() => {
+  sessionStorage.clear();
+});
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await waitForDispose();
+});
+
+describe("EntryCollaborationClient", () => {
+  it("sincroniza el estado inicial y reutiliza el vector confirmado", async () => {
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const serverState = encodeBase64(encodeYjsState(seeded.doc));
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: serverState,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+      expect(client.getSnapshot().status).toBe("synced");
+
+      const firstRequest = parseRequest(fetchMock.mock.calls[0]);
+      expect(firstRequest.documents[0].update).toBeDefined();
+
+      await client.retry();
+
+      const secondRequest = parseRequest(fetchMock.mock.calls[1]);
+      expect(secondRequest.documents[0].documentId).toBe("entry-1");
+      expect(client.getSnapshot().status).toBe("synced");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("seeds a legacy entry and replaces the local document with the server state", async () => {
+    const content = [paragraph("Contenido antiguo")];
+    const serverSeeded = seedEntryDocument(content);
+    const serverState = encodeBase64(encodeYjsState(serverSeeded.doc));
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: serverState,
+              reset: true,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onDocumentReplaced = vi.fn();
+    const client = createClient({
+      initialYdoc: null,
+      initialContent: content,
+      onDocumentReplaced,
+    });
+
+    try {
+      await client.start();
+
+      const request = parseRequest(fetchMock.mock.calls[0]);
+      expect(request.documents[0].seed).toEqual(content);
+      expect(client.getSnapshot().initialSyncComplete).toBe(true);
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(onDocumentReplaced).toHaveBeenCalledOnce();
+      expect(client.getBundle().doc.getXmlFragment("document").length).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("adopts a new document when the generation changes", async () => {
+    const initial = seedEntryDocument([paragraph("Original")]);
+    const restored = seedEntryDocument([paragraph("Restaurado")]);
+    const initialScene = encodeBase64(encodeYjsState(initial.doc));
+    const restoredScene = encodeBase64(encodeYjsState(restored.doc));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: initialScene,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 1,
+                update: restoredScene,
+                reset: true,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const onDocumentReplaced = vi.fn();
+    const client = createClient({
+      initialYdoc: initial.ydoc,
+      initialContent: [],
+      onDocumentReplaced,
+    });
+
+    try {
+      await client.start();
+      const firstInstance = client.getBundle().instanceId;
+
+      await client.retry();
+
+      const bundle = client.getBundle();
+      expect(bundle.generation).toBe(1);
+      expect(bundle.instanceId).toBeGreaterThan(firstInstance);
+      expect(client.getSnapshot().generation).toBe(1);
+      expect(onDocumentReplaced).toHaveBeenCalledOnce();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("marks changes as pending locally and syncs them on flush", async () => {
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const serverState = encodeBase64(encodeYjsState(seeded.doc));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: serverState,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 0,
+                update: "",
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+      client.getBundle().doc.getMap("scratch").set("key", "value");
+      expect(client.getSnapshot().status).toBe("pending");
+      expect(client.getSnapshot().hasPendingChanges).toBe(true);
+
+      await client.flush();
+
+      const request = parseRequest(fetchMock.mock.calls[1]);
+      expect(request.documents[0].update).toBeDefined();
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(client.getSnapshot().hasPendingChanges).toBe(false);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("no encola sondeos superpuestos mientras una sincronización sigue en curso", async () => {
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const serverState = encodeBase64(encodeYjsState(seeded.doc));
+    let resolveFirstFetch!: (response: Response) => void;
+    let firstFetchStarted = false;
+    const fetchMock = vi.fn().mockImplementation(() => {
+      if (!firstFetchStarted) {
+        firstFetchStarted = true;
+        return new Promise<Response>((resolve) => {
+          resolveFirstFetch = resolve;
+        });
+      }
+      return Promise.resolve(
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: serverState,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      pollIntervalMs: 50,
+    });
+
+    try {
+      const startPromise = client.start();
+      while (fetchMock.mock.calls.length === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+
+      // Varios ticks de polling ocurren antes de que termine el primer fetch.
+      await new Promise((resolve) => setTimeout(resolve, 160));
+      resolveFirstFetch(
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: serverState,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+
+      await startPromise;
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("no espera a la siembra inicial si no hay ediciones locales al hacer flush", async () => {
+    const content = [paragraph("Contenido antiguo")];
+    const serverSeeded = seedEntryDocument(content);
+    const serverState = encodeBase64(encodeYjsState(serverSeeded.doc));
+    let resolveFetch!: (response: Response) => void;
+    const fetchMock = vi.fn().mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: null,
+      initialContent: content,
+    });
+
+    try {
+      const startPromise = client.start();
+      while (fetchMock.mock.calls.length === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+
+      const flushResult = await Promise.race([
+        client.flush().then(() => "flushed" as const),
+        new Promise<"timeout">((resolve) =>
+          setTimeout(() => resolve("timeout"), 50),
+        ),
+      ]);
+      expect(flushResult).toBe("flushed");
+
+      resolveFetch(
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: serverState,
+                reset: true,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+      await startPromise;
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("reports offline when the network request fails", async () => {
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start().catch(() => {});
+      expect(client.getSnapshot().status).toBe("offline");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("reports an actionable error for unauthorized responses", async () => {
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({}, 401));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start().catch(() => {});
+      expect(client.getSnapshot().status).toBe("error");
+      expect(client.getSnapshot().error).toContain("session expired");
+    } finally {
+      client.stop();
+    }
+  });
+});
