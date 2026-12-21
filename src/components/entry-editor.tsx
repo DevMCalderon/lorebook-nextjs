@@ -20,6 +20,11 @@ type Props = {
   entryId?: string;
   initialName?: string;
   initialContent?: Block[];
+  initialYdocState?: string | null;
+  initialDocVersion?: number;
+  initialDocGeneration?: number;
+  accountName?: string | null;
+  collaborationPollIntervalMs?: number;
   initialParentId?: string | null;
   parentCandidates?: ParentCandidate[];
   entries?: EntryListItem[];
@@ -28,5 +33,7 @@ type Props = {
 };
 
 export function EntryEditor(props: Props) {
-  return <EntryEditorInner {...props} />;
+  return (
+    <EntryEditorInner key={props.entryId ?? "new"} {...props} />
+  );
 }
