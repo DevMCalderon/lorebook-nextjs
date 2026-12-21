@@ -18,6 +18,7 @@ import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-
 import {
   createEntry,
   setEntryParent,
+  updateEntry,
   updateEntryTitle,
 } from "@/app/entries/actions/entry-actions";
 import { CollaborationStatusIndicator } from "@/components/collaboration-status-indicator";
@@ -205,7 +206,15 @@ export function EntryEditorInner({
     const currentName = nameRef.current; // <- lee siempre el valor más reciente
 
     if (currentIdRef.current) {
-      await updateEntryTitle(currentIdRef.current, currentName);
+      if (entryId) {
+        await updateEntryTitle(currentIdRef.current, currentName);
+      } else {
+        // La ficha nació en esta pantalla y su editor colaborativo todavía no
+        // existe (aparece al remontar en /entries/[id]): sin canal Yjs, lo
+        // escrito durante la creación solo se conserva guardando el cuerpo
+        // completo.
+        await updateEntry(currentIdRef.current, currentName, content);
+      }
       // Un cambio remoto que llegó mientras guardábamos ya quedó superado por
       // este last-write-wins; la siguiente respuesta del servidor manda.
       pendingRemoteEntryNameRef.current = null;
@@ -229,7 +238,7 @@ export function EntryEditorInner({
         }
       }
     }
-  }, [router]);
+  }, [entryId, router]);
 
   const {
     status: localSaveStatus,

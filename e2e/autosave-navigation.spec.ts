@@ -297,3 +297,77 @@ test("a new entry is created before navigating away", async ({ page }) => {
     throw error;
   }
 });
+
+test("keeps edits typed while a new entry is still being created", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+
+  const entryName = `E2E pending create ${Date.now()}`;
+  const newEntryPath = "/entries/new";
+
+  let markCreateStarted = () => {};
+  const createStarted = new Promise<void>((resolve) => {
+    markCreateStarted = resolve;
+  });
+  let releaseCreate = () => {};
+  const createCanFinish = new Promise<void>((resolve) => {
+    releaseCreate = resolve;
+  });
+  let holdsNextPost = true;
+
+  // Retenemos la respuesta de la creación para poder escribir mientras la
+  // ficha ya no tiene id local pero su editor colaborativo aún no existe.
+  const createRouteMatcher = (url: URL) => url.pathname === newEntryPath;
+  await page.route(createRouteMatcher, async (route) => {
+    if (!holdsNextPost || route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    holdsNextPost = false;
+    markCreateStarted();
+    await createCanFinish;
+    await route.continue();
+  });
+
+  try {
+    await page.goto(newEntryPath);
+
+    const nameInput = page.locator('input[title="Document title"]');
+    await nameInput.fill(entryName);
+
+    const editor = page.locator(".bn-editor");
+    await editor.click();
+    await page.keyboard.type("Draft text");
+
+    await createStarted;
+    await page.keyboard.type(" typed while creating");
+
+    // El guard debe esperar la creación y guardar también lo escrito después.
+    await page.getByRole("link", { name: "Go to homepage" }).click();
+    await page.waitForTimeout(500);
+    await expect(page).toHaveURL(/\/entries\/new$/);
+
+    releaseCreate();
+    await expect(page).toHaveURL(/\/$/, { timeout: 15_000 });
+
+    await expect
+      .poll(
+        async () => {
+          const entryResult = await database?.query(
+            `SELECT "plainText" FROM "Entry" WHERE "name" = $1`,
+            [entryName],
+          );
+          return entryResult?.rows[0]?.plainText ?? null;
+        },
+        { timeout: 15_000 },
+      )
+      .toContain("typed while creating");
+  } finally {
+    releaseCreate();
+    await page.unroute(createRouteMatcher);
+    await database?.query(`DELETE FROM "Entry" WHERE "name" = $1`, [
+      entryName,
+    ]);
+  }
+});
