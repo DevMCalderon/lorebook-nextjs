@@ -71,8 +71,10 @@ test("two devices merge edits, sync title and show presence", async ({
     const editorB = secondPage.locator(".bn-editor");
     await expect(editorB).toBeVisible({ timeout: 15_000 });
 
-    // Edición en A; B debe recibir el cursor remoto con el nombre de la cuenta.
-    await editorA.click();
+    // Edición en A al final; B debe recibir el cursor remoto con el nombre de
+    // la cuenta. Se hace clic dentro del párrafo para colocar bien el cursor.
+    const paragraphA = editorA.locator('[data-content-type="paragraph"]').first();
+    await paragraphA.click();
     await page.keyboard.press("End");
     await page.keyboard.type(" desde A");
     await expect(
@@ -82,10 +84,12 @@ test("two devices merge edits, sync title and show presence", async ({
         .first(),
     ).toBeVisible({ timeout: 15_000 });
 
-    // Edición en B antes de que A termine de sincronizar la primera.
-    await editorB.click();
-    await secondPage.keyboard.press("End");
-    await secondPage.keyboard.type(" desde B");
+    // Edición en B al inicio y antes de que A termine de sincronizar la
+    // primera: posiciones distintas evitan que Yjs intercale ambos textos.
+    const paragraphB = editorB.locator('[data-content-type="paragraph"]').first();
+    await paragraphB.click();
+    await secondPage.keyboard.press("Home");
+    await secondPage.keyboard.type("desde B ");
 
     // Ambas pestañas convergen al mismo documento fusionado.
     await expect(editorA).toContainText("desde A");
