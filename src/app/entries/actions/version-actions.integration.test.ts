@@ -13,7 +13,11 @@ import {
   loadEntryDocument,
   seedEntryDocument,
 } from "@/lib/collaboration/entry-document";
-import { decodeBase64, encodeBase64 } from "@/lib/collaboration/protocol";
+import {
+  decodeUpdatePayload,
+  encodeBase64,
+  encodeUpdatePayload,
+} from "@/lib/collaboration/protocol";
 import { synchronizeEntry } from "@/lib/collaboration/sync-service";
 import {
   DEFAULT_DOCUMENT_FRAGMENT,
@@ -329,7 +333,7 @@ describe("restoreVersion", () => {
             version: before.docVersion,
             generation: before.docGeneration,
             stateVector: encodeBase64(encodeYjsStateVector(staleDoc)),
-            update: encodeBase64(
+            update: encodeUpdatePayload(
               encodeYjsDiff(staleDoc, createEmptyStateVector()),
             ),
           },
@@ -344,7 +348,7 @@ describe("restoreVersion", () => {
       generation: restored.docGeneration,
     });
     const returnedDoc = createEntryYDocFromState(
-      decodeBase64(response.documents[0].update ?? ""),
+      decodeUpdatePayload(response.documents[0].update ?? []),
     );
     expect(deriveEntryDocumentState(returnedDoc).plainText).toBe(
       "Contenido restaurado",

@@ -12,11 +12,18 @@ import {
   loadEntryDocument,
   seedEntryDocument,
 } from "./entry-document";
-import { decodeBase64, encodeBase64, type SyncRequest } from "./protocol";
+import {
+  MAX_SYNC_UPDATE_CHUNK_BYTES,
+  decodeUpdatePayload,
+  encodeBase64,
+  encodeUpdatePayload,
+  type SyncRequest,
+} from "./protocol";
 import { SyncRequestError, synchronizeEntry } from "./sync-service";
 import {
   DEFAULT_DOCUMENT_FRAGMENT,
   encodeYjsDiff,
+  encodeYjsState,
   encodeYjsStateVector,
 } from "./yjs-document";
 
@@ -92,16 +99,19 @@ function buildRequest({
         version,
         generation,
         stateVector: encodeBase64(encodeYjsStateVector(doc)),
-        ...(update.length > 0 ? { update: encodeBase64(update) } : {}),
+        ...(update.length > 0 ? { update: encodeUpdatePayload(update) } : {}),
         ...(seed !== undefined ? { seed } : {}),
       },
     ],
   };
 }
 
-function applyResponseUpdate(doc: Y.Doc, updateBase64: string | undefined) {
-  if (!updateBase64) return;
-  Y.applyUpdate(doc, decodeBase64(updateBase64));
+function applyResponseUpdate(
+  doc: Y.Doc,
+  update: string | string[] | undefined,
+) {
+  if (!update || update.length === 0) return;
+  Y.applyUpdate(doc, decodeUpdatePayload(update));
 }
 
 const userId = `collab-user-${randomUUID()}`;
@@ -185,7 +195,7 @@ describe("synchronizeEntry", () => {
     expect(documentResponse.generation).toBe(0);
 
     const seededDoc = createEntryYDocFromState(
-      decodeBase64(documentResponse.update ?? ""),
+      decodeUpdatePayload(documentResponse.update ?? []),
     );
     const derived = deriveEntryDocumentState(seededDoc);
     expect(getBlockText(derived.blocks)).toBe("# Title");
@@ -240,7 +250,7 @@ describe("synchronizeEntry", () => {
 
     expect(secondResponse.documents[0].reset).toBe(true);
     const returnedDoc = createEntryYDocFromState(
-      decodeBase64(secondResponse.documents[0].update ?? ""),
+      decodeUpdatePayload(secondResponse.documents[0].update ?? []),
     );
     expect(
       getBlockText(deriveEntryDocumentState(returnedDoc).blocks),
@@ -332,6 +342,43 @@ describe("synchronizeEntry", () => {
     docB.destroy();
   });
 
+  it("merges an update split across several chunks", async () => {
+    const entry = await createEntryFixture();
+    const doc = loadEntryDocument(entry.ydoc!).doc;
+    const acked = encodeYjsStateVector(doc);
+    getParagraphText(doc).insert(4, " trozos");
+    const update = encodeYjsDiff(doc, acked);
+    const splitAt = Math.floor(update.length / 2);
+
+    const response = await synchronizeEntry({
+      userId,
+      entryId: entry.id,
+      request: {
+        sessionId: "chunked-session",
+        documents: [
+          {
+            documentId: entry.id,
+            version: 1,
+            generation: 0,
+            stateVector: encodeBase64(encodeYjsStateVector(doc)),
+            update: [
+              encodeBase64(update.subarray(0, splitAt)),
+              encodeBase64(update.subarray(splitAt)),
+            ],
+          },
+        ],
+      },
+      userAgent: "Chrome/120.0",
+    });
+
+    expect(response.documents[0].reset).toBeUndefined();
+    const stored = await prisma.entry.findUniqueOrThrow({
+      where: { id: entry.id },
+    });
+    expect(getBlockText(stored.content as Block[])).toBe("Base trozos");
+    doc.destroy();
+  });
+
   it("returns the server state and ignores stale edits after a reset", async () => {
     const original = seedEntryDocument([paragraph("Original")]);
     const restored = seedEntryDocument([paragraph("Restaurado")]);
@@ -378,7 +425,7 @@ describe("synchronizeEntry", () => {
       version: 2,
     });
     const returnedDoc = createEntryYDocFromState(
-      decodeBase64(response.documents[0].update ?? ""),
+      decodeUpdatePayload(response.documents[0].update ?? []),
     );
     expect(getBlockText(deriveEntryDocumentState(returnedDoc).blocks)).toBe(
       "Restaurado",
@@ -391,6 +438,52 @@ describe("synchronizeEntry", () => {
     expect(stored.docGeneration).toBe(1);
     expect(stored.plainText).toBe("Restaurado");
     staleDoc.destroy();
+  });
+
+  it("returns a full state larger than one chunk as an array", async () => {
+    const original = seedEntryDocument([paragraph("Original")]);
+    original.doc
+      .getMap("scratch")
+      .set("large", "a".repeat(MAX_SYNC_UPDATE_CHUNK_BYTES + 100));
+    const entry = await prisma.entry.create({
+      data: {
+        userId,
+        name: "Entry",
+        type: "character",
+        content: original.blocks as object,
+        plainText: original.plainText,
+        ydoc: encodeYjsState(original.doc),
+        docVersion: 1,
+        docGeneration: 1,
+      },
+    });
+    const clientDoc = seedEntryDocument([paragraph("Cliente")]).doc;
+
+    const response = await synchronizeEntry({
+      userId,
+      entryId: entry.id,
+      request: buildRequest({
+        entryId: entry.id,
+        version: 0,
+        generation: 0,
+        doc: clientDoc,
+        acknowledgedStateVector: encodeYjsStateVector(clientDoc),
+      }),
+      userAgent: "Chrome/120.0",
+    });
+
+    const update = response.documents[0].update;
+    expect(response.documents[0].reset).toBe(true);
+    expect(Array.isArray(update)).toBe(true);
+    const decoded = decodeUpdatePayload(update!);
+    expect(decoded.length).toBeGreaterThan(MAX_SYNC_UPDATE_CHUNK_BYTES);
+    const returnedDoc = createEntryYDocFromState(decoded);
+    expect(getBlockText(deriveEntryDocumentState(returnedDoc).blocks)).toBe(
+      "Original",
+    );
+
+    original.doc.destroy();
+    clientDoc.destroy();
   });
 
   it("returns the original error status for ownership, trash and invalid docs", async () => {
@@ -434,7 +527,7 @@ describe("synchronizeEntry", () => {
           documents: [
             {
               ...request.documents[0],
-              update: encodeBase64(new Uint8Array([255])),
+              update: [encodeBase64(new Uint8Array([255]))],
             },
           ],
         },

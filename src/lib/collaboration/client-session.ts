@@ -17,7 +17,10 @@ import {
 import { getPresenceColor, type PresenceIdentity } from "./presence";
 import {
   decodeBase64,
+  decodeUpdatePayload,
   encodeBase64,
+  encodeUpdatePayload,
+  MAX_SYNC_UPDATE_BYTES,
   syncResponseSchema,
   type PresencePeer,
   type SyncRequest,
@@ -183,7 +186,12 @@ export class EntryCollaborationClient {
       : seedEntryDocument(options.initialContent).doc;
     this.awareness = this.createAwareness(this.doc);
     this.doc.on("update", this.handleDocUpdate);
-    this.ackedStateVector = this.loadAckedStateVector();
+    // Si el documento inicial vino del servidor, ese estado ya está confirmado:
+    // mandarlo entero como update duplicaría el documento en el cuerpo. Solo
+    // hay que enviar las ediciones locales que no estén en ese estado.
+    this.ackedStateVector =
+      this.loadAckedStateVector() ??
+      (options.initialYdoc ? encodeYjsStateVector(this.doc) : null);
     this.snapshot = {
       status: "connecting",
       error: null,
@@ -467,8 +475,17 @@ export class EntryCollaborationClient {
 
   private buildRequest(): SyncRequest {
     const stateVector = encodeYjsStateVector(this.doc);
-    const serverKnownVector = this.ackedStateVector ?? createEmptyStateVector();
-    const update = encodeYjsDiff(this.doc, serverKnownVector);
+    // Con seed el servidor siembra desde los bloques y devuelve su estado
+    // completo; mandar también el update duplicaría el documento en el cuerpo.
+    const update = this.seedBlocks
+      ? null
+      : encodeYjsDiff(
+          this.doc,
+          this.ackedStateVector ?? createEmptyStateVector(),
+        );
+    if (update && update.length > MAX_SYNC_UPDATE_BYTES) {
+      throw new HttpSyncError(413);
+    }
     const awarenessUpdate = encodeAwarenessUpdate(this.awareness, [
       this.awareness.clientID,
     ]);
@@ -481,7 +498,9 @@ export class EntryCollaborationClient {
           version: this.version,
           generation: this.generation,
           stateVector: encodeBase64(stateVector),
-          ...(update.length > 0 ? { update: encodeBase64(update) } : {}),
+          ...(update && update.length > 0
+            ? { update: encodeUpdatePayload(update) }
+            : {}),
           ...(this.seedBlocks ? { seed: this.seedBlocks } : {}),
         },
       ],
@@ -536,7 +555,9 @@ export class EntryCollaborationClient {
               ? "Could not sync: session expired"
               : error.status === 404 || error.status === 410
                 ? "This entry is no longer available"
-                : "Could not sync",
+                : error.status === 413
+                  ? "This entry is too large to sync"
+                  : "Could not sync",
         });
       } else if (error instanceof TypeError) {
         this.setSnapshot({ status: "offline", error: null });
@@ -564,21 +585,22 @@ export class EntryCollaborationClient {
     }
 
     try {
+      const updatePayload = documentResponse.update;
       if (documentResponse.reset) {
-        if (!documentResponse.update) {
+        if (!updatePayload || updatePayload.length === 0) {
           throw new Error("Reset response is missing the full document state");
         }
         await this.replaceDocument(documentResponse);
       } else if (documentResponse.generation !== this.generation) {
-        if (!documentResponse.update) {
+        if (!updatePayload || updatePayload.length === 0) {
           throw new Error("Generation changed without a document state");
         }
         await this.replaceDocument({ ...documentResponse, reset: true });
       } else {
-        if (documentResponse.update) {
+        if (updatePayload && updatePayload.length > 0) {
           Y.applyUpdate(
             this.doc,
-            decodeBase64(documentResponse.update),
+            decodeUpdatePayload(updatePayload),
             REMOTE_ORIGIN,
           );
         }
@@ -624,10 +646,10 @@ export class EntryCollaborationClient {
   private async replaceDocument(
     documentResponse: DocumentResponse,
   ): Promise<void> {
-    if (!documentResponse.update) {
+    if (!documentResponse.update || documentResponse.update.length === 0) {
       throw new Error("Reset response is missing the full document state");
     }
-    const stateBytes = decodeBase64(documentResponse.update);
+    const stateBytes = decodeUpdatePayload(documentResponse.update);
     const newDoc = createEntryYDocFromState(stateBytes);
     const oldDoc = this.doc;
     const oldPersistence = this.persistence;

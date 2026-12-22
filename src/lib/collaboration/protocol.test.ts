@@ -2,9 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_SYNC_DOCUMENTS,
   MAX_SYNC_SEED_BLOCKS,
+  MAX_SYNC_UPDATE_CHUNKS,
+  MAX_SYNC_UPDATE_CHUNK_BYTES,
   MAX_SYNC_UPDATE_BYTES,
+  assertUpdateWithinLimit,
   decodeBase64,
+  decodeUpdateChunks,
+  decodeUpdatePayload,
   encodeBase64,
+  encodeUpdateChunks,
+  encodeUpdatePayload,
   presencePeerSchema,
   syncRequestSchema,
   syncResponseSchema,
@@ -47,13 +54,61 @@ describe("base64 helpers", () => {
   });
 });
 
+describe("update chunks", () => {
+  it("round-trips bytes that span several chunks", () => {
+    const bytes = new Uint8Array(MAX_SYNC_UPDATE_CHUNK_BYTES + 5);
+    bytes[0] = 1;
+    bytes[MAX_SYNC_UPDATE_CHUNK_BYTES - 1] = 2;
+    bytes[MAX_SYNC_UPDATE_CHUNK_BYTES] = 3;
+    bytes[bytes.length - 1] = 4;
+
+    const chunks = encodeUpdateChunks(bytes);
+    expect(chunks).toHaveLength(2);
+    const decoded = decodeUpdateChunks(chunks);
+    expect(decoded.length).toBe(bytes.length);
+    expect(decoded[0]).toBe(1);
+    expect(decoded[MAX_SYNC_UPDATE_CHUNK_BYTES - 1]).toBe(2);
+    expect(decoded[MAX_SYNC_UPDATE_CHUNK_BYTES]).toBe(3);
+    expect(decoded[bytes.length - 1]).toBe(4);
+    const payloadDecoded = decodeUpdatePayload(chunks);
+    expect(payloadDecoded.length).toBe(bytes.length);
+    expect(payloadDecoded[0]).toBe(1);
+    expect(payloadDecoded[bytes.length - 1]).toBe(4);
+  });
+
+  it("keeps small updates as a single base64 string", () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    const payload = encodeUpdatePayload(bytes);
+
+    expect(typeof payload).toBe("string");
+    expect(decodeUpdatePayload(payload)).toEqual(bytes);
+  });
+
+  it("represents empty bytes without chunks", () => {
+    expect(encodeUpdateChunks(new Uint8Array())).toEqual([]);
+    expect(decodeUpdateChunks([])).toEqual(new Uint8Array());
+  });
+
+  it("rejects updates over the total limit", () => {
+    expect(() =>
+      assertUpdateWithinLimit(new Uint8Array(MAX_SYNC_UPDATE_BYTES + 1)),
+    ).toThrow(RangeError);
+    expect(() =>
+      assertUpdateWithinLimit(new Uint8Array(MAX_SYNC_UPDATE_BYTES)),
+    ).not.toThrow();
+    expect(() =>
+      encodeUpdateChunks(new Uint8Array(MAX_SYNC_UPDATE_BYTES + 1)),
+    ).toThrow(RangeError);
+  });
+});
+
 describe("syncRequestSchema", () => {
   it("accepts a valid request with optional fields", () => {
     const result = syncRequestSchema.safeParse({
       sessionId: "session-1",
       documents: [
         makeDocument({
-          update: encodeBase64(new Uint8Array([4, 5, 6])),
+          update: [encodeBase64(new Uint8Array([4, 5, 6]))],
           seed: [{ type: "paragraph" }],
         }),
       ],
@@ -105,21 +160,49 @@ describe("syncRequestSchema", () => {
     ).toBe(false);
   });
 
-  it("rejects an update larger than the limit", () => {
-    const oversized = new Uint8Array(MAX_SYNC_UPDATE_BYTES + 1);
+  it("rejects a chunk larger than the limit", () => {
+    const oversized = new Uint8Array(MAX_SYNC_UPDATE_CHUNK_BYTES + 1);
     const result = syncRequestSchema.safeParse({
       sessionId: "s",
-      documents: [makeDocument({ update: encodeBase64(oversized) })],
+      documents: [makeDocument({ update: [encodeBase64(oversized)] })],
     });
 
     expect(result.success).toBe(false);
   });
 
-  it("accepts an update exactly at the limit", () => {
-    const exact = new Uint8Array(MAX_SYNC_UPDATE_BYTES);
+  it("accepts a chunk exactly at the limit", () => {
+    const exact = new Uint8Array(MAX_SYNC_UPDATE_CHUNK_BYTES);
     const result = syncRequestSchema.safeParse({
       sessionId: "s",
-      documents: [makeDocument({ update: encodeBase64(exact) })],
+      documents: [makeDocument({ update: [encodeBase64(exact)] })],
+    });
+
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects more chunks than allowed", () => {
+    const update = Array.from({ length: MAX_SYNC_UPDATE_CHUNKS + 1 }, () =>
+      encodeBase64(new Uint8Array([1])),
+    );
+    const result = syncRequestSchema.safeParse({
+      sessionId: "s",
+      documents: [makeDocument({ update })],
+    });
+
+    expect(result.success).toBe(false);
+  });
+
+  it("accepts an update split across several chunks", () => {
+    const result = syncRequestSchema.safeParse({
+      sessionId: "s",
+      documents: [
+        makeDocument({
+          update: [
+            encodeBase64(new Uint8Array([1, 2])),
+            encodeBase64(new Uint8Array([3, 4])),
+          ],
+        }),
+      ],
     });
 
     expect(result.success).toBe(true);
@@ -154,9 +237,19 @@ describe("syncResponseSchema", () => {
           documentId: "entry-1",
           version: 2,
           generation: 1,
-          update: encodeBase64(new Uint8Array([1])),
+          update: [encodeBase64(new Uint8Array([1]))],
           reset: true,
         },
+      ],
+    });
+
+    expect(result.success).toBe(true);
+  });
+
+  it("accepts an empty update array", () => {
+    const result = syncResponseSchema.safeParse({
+      documents: [
+        { documentId: "entry-1", version: 1, generation: 0, update: [] },
       ],
     });
 
@@ -166,7 +259,12 @@ describe("syncResponseSchema", () => {
   it("rejects invalid base64 updates", () => {
     const result = syncResponseSchema.safeParse({
       documents: [
-        { documentId: "entry-1", version: 1, generation: 0, update: "%%" },
+        {
+          documentId: "entry-1",
+          version: 1,
+          generation: 0,
+          update: ["%%"],
+        },
       ],
     });
 

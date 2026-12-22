@@ -4,12 +4,21 @@
 import type { Block } from "@blocknote/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EntryCollaborationClient } from "./client-session";
-import { seedEntryDocument } from "./entry-document";
+import {
+  deriveEntryDocumentState,
+  seedEntryDocument,
+} from "./entry-document";
 import {
   createPresenceIdentity,
   type PresenceIdentity,
 } from "./presence";
-import { encodeBase64, syncRequestSchema, syncResponseSchema } from "./protocol";
+import {
+  MAX_SYNC_UPDATE_CHUNK_BYTES,
+  decodeUpdatePayload,
+  encodeBase64,
+  syncRequestSchema,
+  syncResponseSchema,
+} from "./protocol";
 import { encodeYjsState } from "./yjs-document";
 
 // Sustituye y-indexeddb para poder simular aperturas bloqueadas o colgadas:
@@ -124,7 +133,7 @@ afterEach(async () => {
 });
 
 describe("EntryCollaborationClient", () => {
-  it("sincroniza el estado inicial y reutiliza el vector confirmado", async () => {
+  it("no reenvía el estado inicial que ya conoce el servidor", async () => {
     const seeded = seedEntryDocument([paragraph("Hola")]);
     const serverState = encodeBase64(encodeYjsState(seeded.doc));
     const fetchMock = vi.fn().mockImplementation(async () =>
@@ -135,7 +144,7 @@ describe("EntryCollaborationClient", () => {
               documentId: "entry-1",
               version: 1,
               generation: 0,
-              update: serverState,
+              update: [serverState],
             },
           ],
           entryName: "Entry",
@@ -155,11 +164,17 @@ describe("EntryCollaborationClient", () => {
 
       const firstRequest = parseRequest(fetchMock.mock.calls[0]);
       expect(firstRequest.documents[0].update).toBeDefined();
+      expect(
+        decodeUpdatePayload(firstRequest.documents[0].update!).length,
+      ).toBeLessThan(16);
 
       await client.retry();
 
       const secondRequest = parseRequest(fetchMock.mock.calls[1]);
       expect(secondRequest.documents[0].documentId).toBe("entry-1");
+      expect(
+        decodeUpdatePayload(secondRequest.documents[0].update!).length,
+      ).toBeLessThan(16);
       expect(client.getSnapshot().status).toBe("synced");
     } finally {
       client.stop();
@@ -178,7 +193,7 @@ describe("EntryCollaborationClient", () => {
               documentId: "entry-1",
               version: 1,
               generation: 0,
-              update: serverState,
+              update: [serverState],
               reset: true,
             },
           ],
@@ -200,6 +215,7 @@ describe("EntryCollaborationClient", () => {
 
       const request = parseRequest(fetchMock.mock.calls[0]);
       expect(request.documents[0].seed).toEqual(content);
+      expect(request.documents[0].update).toBeUndefined();
       expect(client.getSnapshot().initialSyncComplete).toBe(true);
       expect(client.getSnapshot().status).toBe("synced");
       expect(onDocumentReplaced).toHaveBeenCalledOnce();
@@ -224,7 +240,7 @@ describe("EntryCollaborationClient", () => {
                 documentId: "entry-1",
                 version: 1,
                 generation: 0,
-                update: initialScene,
+                update: [initialScene],
               },
             ],
             entryName: "Entry",
@@ -239,7 +255,7 @@ describe("EntryCollaborationClient", () => {
                 documentId: "entry-1",
                 version: 2,
                 generation: 1,
-                update: restoredScene,
+                update: [restoredScene],
                 reset: true,
               },
             ],
@@ -285,7 +301,7 @@ describe("EntryCollaborationClient", () => {
                 documentId: "entry-1",
                 version: 1,
                 generation: 0,
-                update: serverState,
+                update: [serverState],
               },
             ],
             entryName: "Entry",
@@ -300,7 +316,7 @@ describe("EntryCollaborationClient", () => {
                 documentId: "entry-1",
                 version: 2,
                 generation: 0,
-                update: "",
+                update: [],
               },
             ],
             entryName: "Entry",
@@ -351,7 +367,7 @@ describe("EntryCollaborationClient", () => {
                 documentId: "entry-1",
                 version: 1,
                 generation: 0,
-                update: serverState,
+                update: [serverState],
               },
             ],
             entryName: "Entry",
@@ -383,7 +399,7 @@ describe("EntryCollaborationClient", () => {
                 documentId: "entry-1",
                 version: 1,
                 generation: 0,
-                update: serverState,
+                update: [serverState],
               },
             ],
             entryName: "Entry",
@@ -438,7 +454,7 @@ describe("EntryCollaborationClient", () => {
                 documentId: "entry-1",
                 version: 1,
                 generation: 0,
-                update: serverState,
+                update: [serverState],
                 reset: true,
               },
             ],
@@ -490,6 +506,153 @@ describe("EntryCollaborationClient", () => {
       client.stop();
     }
   });
+
+  it("reensambla una respuesta troceada", async () => {
+    const local = seedEntryDocument([paragraph("Local")]);
+    const remote = seedEntryDocument([paragraph("Remoto")]);
+    const rawState = encodeYjsState(remote.doc);
+    const splitAt = Math.floor(rawState.length / 2);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [
+                encodeBase64(rawState.subarray(0, splitAt)),
+                encodeBase64(rawState.subarray(splitAt)),
+              ],
+              reset: true,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: local.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(deriveEntryDocumentState(client.getBundle().doc).plainText).toBe(
+        "Remoto",
+      );
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("envía en trozos un update local mayor que un trozo", async () => {
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+      client
+        .getBundle()
+        .doc.getMap("scratch")
+        .set("large", "a".repeat(MAX_SYNC_UPDATE_CHUNK_BYTES + 100));
+      await client.flush();
+
+      const request = parseRequest(fetchMock.mock.calls[1]);
+      const update = request.documents[0].update;
+      expect(Array.isArray(update)).toBe(true);
+      expect(update!.length).toBeGreaterThan(1);
+      expect(decodeUpdatePayload(update!).length).toBeGreaterThan(
+        MAX_SYNC_UPDATE_CHUNK_BYTES,
+      );
+      expect(client.getSnapshot().status).toBe("synced");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("envía los updates pequeños como cadena y acepta respuestas en cadena", async () => {
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const remote = seedEntryDocument([paragraph("Remoto")]);
+    const remoteState = encodeBase64(encodeYjsState(remote.doc));
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: remoteState,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+      client.getBundle().doc.getMap("scratch").set("key", "value");
+      await client.flush();
+
+      const request = parseRequest(fetchMock.mock.calls[1]);
+      expect(typeof request.documents[0].update).toBe("string");
+      expect(client.getSnapshot().status).toBe("synced");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("reports an actionable error when the entry is too large to sync", async () => {
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ error: "too large" }, 413));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start().catch(() => {});
+      expect(client.getSnapshot().status).toBe("error");
+      expect(client.getSnapshot().error).toContain("too large");
+    } finally {
+      client.stop();
+    }
+  });
 });
 
 describe("persistencia IndexedDB", () => {
@@ -508,7 +671,7 @@ describe("persistencia IndexedDB", () => {
               documentId: "entry-1",
               version: 1,
               generation: 0,
-              update: encodeBase64(encodeYjsState(seeded.doc)),
+              update: [encodeBase64(encodeYjsState(seeded.doc))],
             },
           ],
           entryName: "Entry",

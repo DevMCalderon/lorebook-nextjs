@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_SYNC_REQUEST_BYTES,
+  MAX_SYNC_UPDATE_CHUNK_BYTES,
   encodeBase64,
 } from "@/lib/collaboration/protocol";
 
@@ -49,7 +50,7 @@ const validResponse = {
       documentId: entryId,
       version: 1,
       generation: 0,
-      update: encodeBase64(new Uint8Array([1, 2, 3])),
+      update: [encodeBase64(new Uint8Array([1, 2, 3]))],
     },
   ],
 };
@@ -196,5 +197,28 @@ describe("POST /api/entries/[id]/sync", () => {
       request: validRequest,
       userAgent: "TestBrowser/1.0",
     });
+  });
+
+  it("transmite respuestas grandes en streaming", async () => {
+    const largeUpdate = encodeBase64(
+      new Uint8Array(MAX_SYNC_UPDATE_CHUNK_BYTES),
+    );
+    const largeResponse = {
+      documents: [
+        {
+          documentId: entryId,
+          version: 1,
+          generation: 0,
+          update: largeUpdate,
+        },
+      ],
+    };
+    synchronizeEntryMock.mockResolvedValue(largeResponse);
+
+    const response = await callRoute();
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    await expect(response.json()).resolves.toEqual(largeResponse);
   });
 });

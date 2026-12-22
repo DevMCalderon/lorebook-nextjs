@@ -3,11 +3,18 @@
 import { z } from "zod";
 
 export const MAX_SYNC_DOCUMENTS = 50;
-export const MAX_SYNC_UPDATE_BYTES = 1024 * 1024;
+export const MAX_SYNC_UPDATE_CHUNK_BYTES = 1024 * 1024;
+// Vercel rechaza por defecto cuerpos de más de 4,5 MB. Tres trozos (3 MiB)
+// dejan el base64 en ~4 MiB y el resto de campos dentro del límite.
+export const MAX_SYNC_UPDATE_CHUNKS = 3;
+export const MAX_SYNC_UPDATE_BYTES =
+  MAX_SYNC_UPDATE_CHUNK_BYTES * MAX_SYNC_UPDATE_CHUNKS;
 export const MAX_SYNC_STATE_VECTOR_BYTES = 64 * 1024;
 export const MAX_SYNC_SEED_BLOCKS = 10_000;
 export const MAX_AWARENESS_BYTES = 64 * 1024;
-export const MAX_SYNC_REQUEST_BYTES = 4 * 1024 * 1024;
+// El cuerpo debe admitir el update máximo en base64 más los demás campos.
+export const MAX_SYNC_REQUEST_BYTES =
+  Math.ceil(MAX_SYNC_UPDATE_BYTES / 3) * 4 + 256 * 1024;
 
 const BASE64_PATTERN =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
@@ -66,12 +73,77 @@ function base64BytesSchema(maxBytes: number) {
     );
 }
 
+// Un update de Yjs se parte en trozos antes de codificarlo para que un estado
+// completo grande no choque con el límite de un solo campo base64. Los updates
+// pequeños siguen viajando como cadena para no romper pestañas abiertas durante
+// un despliegue.
+export function assertUpdateWithinLimit(bytes: Uint8Array): void {
+  if (bytes.length > MAX_SYNC_UPDATE_BYTES) {
+    throw new RangeError(`Update exceeds ${MAX_SYNC_UPDATE_BYTES} bytes`);
+  }
+}
+
+export function encodeUpdateChunks(bytes: Uint8Array): string[] {
+  assertUpdateWithinLimit(bytes);
+  const chunks: string[] = [];
+  for (
+    let offset = 0;
+    offset < bytes.length;
+    offset += MAX_SYNC_UPDATE_CHUNK_BYTES
+  ) {
+    chunks.push(
+      encodeBase64(
+        bytes.subarray(offset, offset + MAX_SYNC_UPDATE_CHUNK_BYTES),
+      ),
+    );
+  }
+  return chunks;
+}
+
+export function decodeUpdateChunks(
+  chunks: readonly string[],
+): Uint8Array<ArrayBuffer> {
+  const decodedChunks = chunks.map((chunk) => decodeBase64(chunk));
+  const totalLength = decodedChunks.reduce(
+    (total, chunk) => total + chunk.length,
+    0,
+  );
+  const bytes = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of decodedChunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
+}
+
+export function encodeUpdatePayload(bytes: Uint8Array): string | string[] {
+  assertUpdateWithinLimit(bytes);
+  return bytes.length <= MAX_SYNC_UPDATE_CHUNK_BYTES
+    ? encodeBase64(bytes)
+    : encodeUpdateChunks(bytes);
+}
+
+export function decodeUpdatePayload(
+  value: string | readonly string[],
+): Uint8Array<ArrayBuffer> {
+  return typeof value === "string"
+    ? decodeBase64(value)
+    : decodeUpdateChunks(value);
+}
+
+const legacyUpdateSchema = base64BytesSchema(MAX_SYNC_UPDATE_CHUNK_BYTES);
+const updateChunksSchema = z
+  .array(base64BytesSchema(MAX_SYNC_UPDATE_CHUNK_BYTES))
+  .max(MAX_SYNC_UPDATE_CHUNKS);
+const updatePayloadSchema = z.union([legacyUpdateSchema, updateChunksSchema]);
+
 export const syncDocumentRequestSchema = z.object({
   documentId: z.string().min(1).max(64),
   version: z.number().int().nonnegative(),
   generation: z.number().int().nonnegative(),
   stateVector: base64BytesSchema(MAX_SYNC_STATE_VECTOR_BYTES),
-  update: base64BytesSchema(MAX_SYNC_UPDATE_BYTES).optional(),
+  update: updatePayloadSchema.optional(),
   // Bloques de BlockNote usados solo cuando el servidor aún no tiene Yjs.
   // Su forma se valida al convertirlos, no aquí.
   seed: z.array(z.unknown()).max(MAX_SYNC_SEED_BLOCKS).optional(),
@@ -97,7 +169,7 @@ export const syncDocumentResponseSchema = z.object({
   documentId: z.string().min(1).max(64),
   version: z.number().int().nonnegative(),
   generation: z.number().int().nonnegative(),
-  update: base64BytesSchema(MAX_SYNC_UPDATE_BYTES).optional(),
+  update: updatePayloadSchema.optional(),
   reset: z.boolean().optional(),
 });
 

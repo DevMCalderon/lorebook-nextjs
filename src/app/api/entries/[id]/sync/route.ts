@@ -77,6 +77,33 @@ async function readLimitedJson(request: Request): Promise<unknown> {
   }
 }
 
+// Las respuestas de Vercel están limitadas a 4,5 MB salvo que se transmitan en
+// streaming, así que enviamos el JSON por un ReadableStream en lugar de
+// construirlo entero con NextResponse.json.
+const RESPONSE_STREAM_CHUNK_BYTES = 64 * 1024;
+
+function streamJsonResponse(payload: unknown): Response {
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  let offset = 0;
+
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= bytes.length) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(offset + RESPONSE_STREAM_CHUNK_BYTES, bytes.length);
+      controller.enqueue(bytes.subarray(offset, end));
+      offset = end;
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 function errorResponse(status: number, message: string) {
   return NextResponse.json({ error: message }, { status });
 }
@@ -113,7 +140,7 @@ export async function POST(
       userAgent: request.headers.get("user-agent"),
     });
 
-    return NextResponse.json(response);
+    return streamJsonResponse(response);
   } catch (error) {
     if (error instanceof SyncRequestError) {
       return errorResponse(error.status, error.message);

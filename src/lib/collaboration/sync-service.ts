@@ -5,8 +5,11 @@ import * as Y from "yjs";
 import { prisma } from "@/lib/prisma";
 import { maybeSnapshot } from "@/lib/version-snapshots";
 import {
+  assertUpdateWithinLimit,
   decodeBase64,
+  decodeUpdatePayload,
   encodeBase64,
+  encodeUpdatePayload,
   type PresencePeer,
   type SyncRequest,
   type SyncResponse,
@@ -101,10 +104,10 @@ function decodeStateVector(value: string): Uint8Array {
   return bytes;
 }
 
-function decodeUpdate(value: string | undefined): Uint8Array | null {
-  if (value === undefined) return null;
+function decodeUpdate(update: string | string[] | undefined): Uint8Array | null {
+  if (!update || update.length === 0) return null;
 
-  const bytes = decodeBase64(value);
+  const bytes = decodeUpdatePayload(update);
   const probe = new Y.Doc();
   try {
     Y.applyUpdate(probe, bytes);
@@ -114,6 +117,26 @@ function decodeUpdate(value: string | undefined): Uint8Array | null {
     probe.destroy();
   }
   return bytes;
+}
+
+function assertUpdateFitsLimit(update: Uint8Array): void {
+  try {
+    assertUpdateWithinLimit(update);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      throw new SyncRequestError(413, "Document exceeds the maximum sync size");
+    }
+    throw error;
+  }
+}
+
+function encodeSyncUpdate(update: Uint8Array): string | string[] {
+  assertUpdateFitsLimit(update);
+  return encodeUpdatePayload(update);
+}
+
+function encodeFullState(doc: Y.Doc): string | string[] {
+  return encodeSyncUpdate(encodeYjsState(doc));
 }
 
 function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
@@ -175,7 +198,7 @@ function createFullStateDocument(
   entry: OwnedEntry,
   version: number,
   generation: number,
-  doc: Y.Doc,
+  update: string | string[],
   entryName: string,
   peers: PresencePeer[],
   reset: boolean,
@@ -186,7 +209,7 @@ function createFullStateDocument(
         documentId: entry.id,
         version,
         generation,
-        update: encodeBase64(encodeYjsState(doc)),
+        update,
         reset,
       },
     ],
@@ -306,6 +329,7 @@ export async function synchronizeEntry({
       }
 
       const nextVersion = entry.docVersion + 1;
+      const seededUpdate = encodeFullState(seeded.doc);
       const updated = await prisma.entry.updateMany({
         where: {
           id: entry.id,
@@ -332,7 +356,7 @@ export async function synchronizeEntry({
         entry,
         nextVersion,
         entry.docGeneration,
-        seeded.doc,
+        seededUpdate,
         entry.name,
         peers,
         true,
@@ -350,7 +374,7 @@ export async function synchronizeEntry({
         entry,
         entry.docVersion,
         entry.docGeneration,
-        serverDocument.doc,
+        encodeFullState(serverDocument.doc),
         entry.name,
         peers,
         true,
@@ -371,7 +395,7 @@ export async function synchronizeEntry({
         entry,
         entry.docVersion,
         entry.docGeneration,
-        serverDocument.doc,
+        encodeFullState(serverDocument.doc),
         entry.name,
         peers,
         true,
@@ -409,13 +433,15 @@ export async function synchronizeEntry({
             documentId: entry.id,
             version: entry.docVersion,
             generation: entry.docGeneration,
-            update: encodeBase64(responseUpdate),
+            update: encodeSyncUpdate(responseUpdate),
           },
         ],
         peers,
         entryName: entry.name,
       };
     }
+
+    assertUpdateFitsLimit(mergedState);
 
     let derived;
     try {
@@ -461,7 +487,7 @@ export async function synchronizeEntry({
           documentId: entry.id,
           version: nextVersion,
           generation: entry.docGeneration,
-          update: encodeBase64(responseUpdate),
+          update: encodeSyncUpdate(responseUpdate),
         },
       ],
       peers,
