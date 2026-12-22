@@ -92,6 +92,10 @@ function getAckStorageKey(entryId: string, generation: number): string {
 // interna rechaza y la espera de sincronización queda pendiente para siempre.
 // Esperamos primero a la apertura para que ese fallo llegue al catch y active
 // el fallback en memoria; después, la sincronización inicial normal.
+// Limitación conocida de y-indexeddb 9.0.12 (última publicada): su constructor
+// encadena _db.then(...) sin catch, así que ese fallo deja además un rechazo
+// no manejado en consola aunque el fallback funcione. La E2E de colaboración
+// con IndexedDB bloqueado cubre el comportamiento real.
 async function waitForPersistenceSync(
   persistence: IndexeddbPersistence,
 ): Promise<void> {
