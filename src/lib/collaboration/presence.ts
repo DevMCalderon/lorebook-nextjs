@@ -81,9 +81,9 @@ function pick<T>(items: readonly T[], random: () => number): T {
 
 export function getDeviceLabel(userAgent: string | null | undefined): string {
   if (!userAgent) return "Unknown device";
-  if (/Edg\//.test(userAgent)) return "Edge";
-  if (/Firefox\//.test(userAgent)) return "Firefox";
-  if (/Chrome\//.test(userAgent)) return "Chrome";
+  if (/Edg\/|EdgiOS\//.test(userAgent)) return "Edge";
+  if (/Firefox\/|FxiOS\//.test(userAgent)) return "Firefox";
+  if (/Chrome\/|CriOS\//.test(userAgent)) return "Chrome";
   if (/Safari\//.test(userAgent)) return "Safari";
   return "Unknown device";
 }

@@ -29,6 +29,29 @@ describe("getDeviceLabel", () => {
     ).toBe("Edge");
   });
 
+  it("detects iOS browser tokens before Safari", () => {
+    expect(
+      getDeviceLabel(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.6099.119 Mobile/15E148 Safari/604.1",
+      ),
+    ).toBe("Chrome");
+    expect(
+      getDeviceLabel(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/120.0 Mobile/15E148 Safari/605.1.15",
+      ),
+    ).toBe("Firefox");
+    expect(
+      getDeviceLabel(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) EdgiOS/120.0.2210.126 Version/17.0 Mobile/15E148 Safari/604.1",
+      ),
+    ).toBe("Edge");
+    expect(
+      getDeviceLabel(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+      ),
+    ).toBe("Safari");
+  });
+
   it("falls back when the user agent is missing or unknown", () => {
     expect(getDeviceLabel(null)).toBe("Unknown device");
     expect(getDeviceLabel("")).toBe("Unknown device");
