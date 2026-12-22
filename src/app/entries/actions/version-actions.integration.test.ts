@@ -14,6 +14,8 @@ import {
   seedEntryDocument,
 } from "@/lib/collaboration/entry-document";
 import {
+  DOCUMENT_TOO_LARGE_MESSAGE,
+  MAX_SYNC_UPDATE_BYTES,
   decodeUpdatePayload,
   encodeBase64,
   encodeUpdatePayload,
@@ -51,6 +53,12 @@ function makeParagraphBlock(text: string): Block {
     content: [{ type: "text", text, styles: {} }],
     children: [],
   };
+}
+
+function makeOversizedLegacyContent(): Block[] {
+  return [
+    makeParagraphBlock("a".repeat(MAX_SYNC_UPDATE_BYTES + 100_000)),
+  ];
 }
 
 function getParagraphText(doc: Y.Doc): Y.XmlText {
@@ -359,6 +367,93 @@ describe("restoreVersion", () => {
     });
     expect(stored.plainText).toBe("Contenido restaurado");
     expect(stored.ydoc).toEqual(restored.ydoc);
+
+    staleDoc.destroy();
+    returnedDoc.destroy();
+  });
+
+  it("rejects restoring a legacy version that exceeds the sync limit and keeps the entry intact", async () => {
+    const entryId = await createEntry("Título actual", [
+      makeParagraphBlock("Estado actual"),
+    ]);
+    const before = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    const version = await prisma.entryVersion.create({
+      data: {
+        entryId,
+        name: "Versión enorme",
+        content: makeOversizedLegacyContent() as object,
+        ydoc: null,
+      },
+    });
+    const versionsBefore = await prisma.entryVersion.count({
+      where: { entryId },
+    });
+
+    await expect(restoreVersion(entryId, version.id)).rejects.toThrow(
+      DOCUMENT_TOO_LARGE_MESSAGE,
+    );
+
+    const after = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    expect(after.name).toBe(before.name);
+    expect(after.content).toEqual(before.content);
+    expect(after.plainText).toBe(before.plainText);
+    expect(after.ydoc).toEqual(before.ydoc);
+    expect(after.docVersion).toBe(before.docVersion);
+    expect(after.docGeneration).toBe(before.docGeneration);
+    await expect(
+      prisma.entryVersion.count({ where: { entryId } }),
+    ).resolves.toBe(versionsBefore);
+  });
+
+  it("keeps syncing a stale client after rejecting an oversized restore", async () => {
+    const entryId = await createEntry("Título actual", [
+      makeParagraphBlock("Estado actual"),
+    ]);
+    const before = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    const version = await prisma.entryVersion.create({
+      data: {
+        entryId,
+        name: "Versión enorme",
+        content: makeOversizedLegacyContent() as object,
+        ydoc: null,
+      },
+    });
+
+    await expect(restoreVersion(entryId, version.id)).rejects.toThrow(
+      DOCUMENT_TOO_LARGE_MESSAGE,
+    );
+
+    const staleDoc = createEntryYDocFromState(before.ydoc!);
+    const response = await synchronizeEntry({
+      userId,
+      entryId,
+      request: {
+        sessionId: "stale-after-oversized-restore",
+        documents: [
+          {
+            documentId: entryId,
+            version: before.docVersion,
+            generation: before.docGeneration + 1,
+            stateVector: encodeBase64(encodeYjsStateVector(staleDoc)),
+          },
+        ],
+      },
+      userAgent: "Chrome/120.0",
+    });
+
+    expect(response.documents[0].reset).toBe(true);
+    const returnedDoc = createEntryYDocFromState(
+      decodeUpdatePayload(response.documents[0].update ?? []),
+    );
+    expect(deriveEntryDocumentState(returnedDoc).plainText).toBe(
+      "Estado actual",
+    );
 
     staleDoc.destroy();
     returnedDoc.destroy();

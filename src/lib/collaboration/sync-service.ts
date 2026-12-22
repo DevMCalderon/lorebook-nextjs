@@ -8,6 +8,7 @@ import {
   assertUpdateWithinLimit,
   decodeBase64,
   decodeUpdatePayload,
+  DOCUMENT_TOO_LARGE_MESSAGE,
   encodeBase64,
   encodeUpdatePayload,
   type PresencePeer,
@@ -124,7 +125,7 @@ function assertUpdateFitsLimit(update: Uint8Array): void {
     assertUpdateWithinLimit(update);
   } catch (error) {
     if (error instanceof RangeError) {
-      throw new SyncRequestError(413, "Document exceeds the maximum sync size");
+      throw new SyncRequestError(413, DOCUMENT_TOO_LARGE_MESSAGE);
     }
     throw error;
   }

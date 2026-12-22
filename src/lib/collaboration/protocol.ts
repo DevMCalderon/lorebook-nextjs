@@ -15,6 +15,8 @@ export const MAX_AWARENESS_BYTES = 64 * 1024;
 // El cuerpo debe admitir el update máximo en base64 más los demás campos.
 export const MAX_SYNC_REQUEST_BYTES =
   Math.ceil(MAX_SYNC_UPDATE_BYTES / 3) * 4 + 256 * 1024;
+export const DOCUMENT_TOO_LARGE_MESSAGE =
+  "Document exceeds the maximum sync size";
 
 const BASE64_PATTERN =
   /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
@@ -77,9 +79,12 @@ function base64BytesSchema(maxBytes: number) {
 // completo grande no choque con el límite de un solo campo base64. Los updates
 // pequeños siguen viajando como cadena para no romper pestañas abiertas durante
 // un despliegue.
+
+// Se aplica también antes de guardar cualquier Y.Doc: si un documento supera
+// este límite, un cliente obsoleto no podría recibir su estado completo.
 export function assertUpdateWithinLimit(bytes: Uint8Array): void {
   if (bytes.length > MAX_SYNC_UPDATE_BYTES) {
-    throw new RangeError(`Update exceeds ${MAX_SYNC_UPDATE_BYTES} bytes`);
+    throw new RangeError(DOCUMENT_TOO_LARGE_MESSAGE);
   }
 }
 

@@ -4,6 +4,10 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
+import {
+  DOCUMENT_TOO_LARGE_MESSAGE,
+  MAX_SYNC_UPDATE_BYTES,
+} from "@/lib/collaboration/protocol";
 import { createEntry, deleteEntry, updateEntry, updateEntryTitle } from "./entry-actions";
 import type { Block } from "@blocknote/core";
 
@@ -21,6 +25,24 @@ vi.mock("next/cache", () => ({
 }));
 
 const userId = randomUUID();
+
+function makeParagraphBlock(text: string): Block {
+  return {
+    id: randomUUID(),
+    type: "paragraph",
+    props: {
+      backgroundColor: "default",
+      textColor: "default",
+      textAlignment: "left",
+    },
+    content: [{ type: "text", text, styles: {} }],
+    children: [],
+  };
+}
+
+function makeOversizedContent(): Block[] {
+  return [makeParagraphBlock("a".repeat(MAX_SYNC_UPDATE_BYTES + 100_000))];
+}
 
 beforeAll(async () => {
   await prisma.user.create({
@@ -267,5 +289,44 @@ describe("collaborative writes", () => {
     expect(after.plainText).toBe("Second");
     expect(after.docVersion).toBe(before.docVersion + 2);
     expect(after.docGeneration).toBe(before.docGeneration + 2);
+  });
+
+  it("rejects creating an entry whose Y.Doc exceeds the sync limit", async () => {
+    const entriesBefore = await prisma.entry.count({ where: { userId } });
+
+    await expect(
+      createEntry("Too large", makeOversizedContent()),
+    ).rejects.toThrow(DOCUMENT_TOO_LARGE_MESSAGE);
+
+    await expect(
+      prisma.entry.count({ where: { userId } }),
+    ).resolves.toBe(entriesBefore);
+  });
+
+  it("rejects replacing an entry with an oversized Y.Doc and leaves it intact", async () => {
+    const entryId = await createEntry("Small entry", []);
+    const before = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    const versionsBefore = await prisma.entryVersion.count({
+      where: { entryId },
+    });
+
+    await expect(
+      updateEntry(entryId, "Too large", makeOversizedContent()),
+    ).rejects.toThrow(DOCUMENT_TOO_LARGE_MESSAGE);
+
+    const after = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    expect(after.name).toBe(before.name);
+    expect(after.content).toEqual(before.content);
+    expect(after.plainText).toBe(before.plainText);
+    expect(after.ydoc).toEqual(before.ydoc);
+    expect(after.docVersion).toBe(before.docVersion);
+    expect(after.docGeneration).toBe(before.docGeneration);
+    await expect(
+      prisma.entryVersion.count({ where: { entryId } }),
+    ).resolves.toBe(versionsBefore);
   });
 });

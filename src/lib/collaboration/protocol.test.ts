@@ -5,6 +5,7 @@ import {
   MAX_SYNC_UPDATE_CHUNKS,
   MAX_SYNC_UPDATE_CHUNK_BYTES,
   MAX_SYNC_UPDATE_BYTES,
+  DOCUMENT_TOO_LARGE_MESSAGE,
   assertUpdateWithinLimit,
   decodeBase64,
   decodeUpdateChunks,
@@ -92,7 +93,7 @@ describe("update chunks", () => {
   it("rejects updates over the total limit", () => {
     expect(() =>
       assertUpdateWithinLimit(new Uint8Array(MAX_SYNC_UPDATE_BYTES + 1)),
-    ).toThrow(RangeError);
+    ).toThrow(DOCUMENT_TOO_LARGE_MESSAGE);
     expect(() =>
       assertUpdateWithinLimit(new Uint8Array(MAX_SYNC_UPDATE_BYTES)),
     ).not.toThrow();

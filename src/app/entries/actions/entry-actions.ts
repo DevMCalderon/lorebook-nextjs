@@ -8,6 +8,7 @@ import {
   type EntrySearchSnippet,
 } from "@/lib/entry-search";
 import { seedEntryDocument } from "@/lib/collaboration/entry-document";
+import { assertUpdateWithinLimit } from "@/lib/collaboration/protocol";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/require-user-id";
 import { maybeSnapshot } from "@/lib/version-snapshots";
@@ -132,6 +133,7 @@ export async function createEntry(
 ) {
   const userId = await requireUserId();
   const seeded = seedEntryDocument(content);
+  assertUpdateWithinLimit(seeded.ydoc);
   const resolvedParentId = parentId || null;
 
   if (resolvedParentId) {
@@ -167,6 +169,7 @@ export async function createEntry(
 export async function updateEntry(id: string, name: string, content: Block[]) {
   const userId = await requireUserId();
   const seeded = seedEntryDocument(content);
+  assertUpdateWithinLimit(seeded.ydoc);
 
   // Antes de sobrescribir, guarda una foto de cómo estaba (si ya pasó suficiente tiempo).
   // Si la entry ya está en la papelera o es de otro usuario, no la tocamos.

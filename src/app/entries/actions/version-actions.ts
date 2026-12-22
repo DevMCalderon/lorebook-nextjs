@@ -8,6 +8,7 @@ import {
   loadEntryDocument,
   seedEntryDocument,
 } from "@/lib/collaboration/entry-document";
+import { assertUpdateWithinLimit } from "@/lib/collaboration/protocol";
 
 // Lista de snapshots guardadas de una ficha (sin el contenido completo, para que cargue rápido)
 export async function getEntryVersions(entryId: string) {
@@ -50,6 +51,9 @@ export async function restoreVersion(entryId: string, versionId: string) {
   } catch {
     throw new Error("version content is invalid.");
   }
+
+  // Rechaza versiones que no podrían viajar a un cliente obsoleto.
+  assertUpdateWithinLimit(restoredYdoc);
 
   // Guarda una snapshot de "justo antes de restaurar" y aplica el contenido en
   // la misma transacción. La generación cambia para que los clientes abiertos
