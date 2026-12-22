@@ -85,6 +85,25 @@ function getAckStorageKey(entryId: string, generation: number): string {
   return `${ACK_STORAGE_PREFIX}:${entryId}:g${generation}`;
 }
 
+// y-indexeddb 9.x no rechaza whenSynced cuando IndexedDB no abre: la apertura
+// interna rechaza y la espera de sincronización queda pendiente para siempre.
+// Esperamos primero a la apertura para que ese fallo llegue al catch y active
+// el fallback en memoria; después, la sincronización inicial normal.
+async function waitForPersistenceSync(
+  persistence: IndexeddbPersistence,
+): Promise<void> {
+  const openPromise = (
+    persistence as IndexeddbPersistence & { _db?: Promise<unknown> }
+  )._db;
+  if (!openPromise) {
+    await persistence.whenSynced;
+    return;
+  }
+
+  await openPromise;
+  await persistence.whenSynced;
+}
+
 export class EntryCollaborationClient {
   private readonly entryId: string;
   private readonly identity: PresenceIdentity;
@@ -354,7 +373,7 @@ export class EntryCollaborationClient {
         this.doc,
       );
       this.persistence = persistence;
-      await persistence.whenSynced;
+      await waitForPersistenceSync(persistence);
     } catch {
       // Sin IndexedDB la edición sigue funcionando en memoria.
       if (persistence && this.persistence === persistence) {

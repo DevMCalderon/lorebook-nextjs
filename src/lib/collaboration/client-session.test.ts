@@ -12,6 +12,46 @@ import {
 import { encodeBase64, syncRequestSchema, syncResponseSchema } from "./protocol";
 import { encodeYjsState } from "./yjs-document";
 
+// Sustituye y-indexeddb para poder simular aperturas bloqueadas o colgadas:
+// la librería real no expone ninguna forma de provocar esos fallos.
+const fakePersistence = vi.hoisted(() => {
+  const state = {
+    openRejects: false,
+    syncResolves: true,
+    destroyed: 0,
+  };
+
+  class FakeIndexeddbPersistence {
+    readonly name: string;
+    readonly doc: unknown;
+    readonly whenSynced: Promise<unknown>;
+    readonly _db: Promise<unknown>;
+
+    constructor(name: string, doc: unknown) {
+      this.name = name;
+      this.doc = doc;
+      this._db = state.openRejects
+        ? Promise.reject(new Error("IndexedDB access denied"))
+        : Promise.resolve({});
+      this.whenSynced = state.syncResolves
+        ? Promise.resolve(this)
+        : new Promise(() => undefined);
+    }
+
+    destroy(): Promise<void> {
+      state.destroyed += 1;
+      return Promise.resolve();
+    }
+  }
+
+  return { state, FakeIndexeddbPersistence };
+});
+
+vi.mock("y-indexeddb", () => ({
+  IndexeddbPersistence: fakePersistence.FakeIndexeddbPersistence,
+  clearDocument: vi.fn(),
+}));
+
 const defaultProps = {
   backgroundColor: "default",
   textColor: "default",
@@ -73,6 +113,9 @@ async function waitForDispose() {
 
 beforeEach(() => {
   sessionStorage.clear();
+  fakePersistence.state.openRejects = false;
+  fakePersistence.state.syncResolves = true;
+  fakePersistence.state.destroyed = 0;
 });
 
 afterEach(async () => {
@@ -443,6 +486,48 @@ describe("EntryCollaborationClient", () => {
       await client.start().catch(() => {});
       expect(client.getSnapshot().status).toBe("error");
       expect(client.getSnapshot().error).toContain("session expired");
+    } finally {
+      client.stop();
+    }
+  });
+});
+
+describe("persistencia IndexedDB", () => {
+  it("continúa en memoria si IndexedDB falla al abrir", async () => {
+    vi.stubGlobal("indexedDB", {});
+    fakePersistence.state.openRejects = true;
+    // La librería real tampoco emite synced cuando la apertura falla.
+    fakePersistence.state.syncResolves = false;
+
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: encodeBase64(encodeYjsState(seeded.doc)),
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(fakePersistence.state.destroyed).toBe(1);
     } finally {
       client.stop();
     }
