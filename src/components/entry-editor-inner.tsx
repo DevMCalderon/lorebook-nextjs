@@ -304,10 +304,12 @@ export function EntryEditorInner({
     }
   }, [flushLocalSave, flushCollaboration]);
 
+  const hasPendingEditorChanges =
+    hasPendingSave(localSaveStatus) ||
+    (collaborationSnapshot?.hasPendingChanges ?? false);
+
   useRegisterNavigationGuard({
-    isDirty:
-      hasPendingSave(localSaveStatus) ||
-      (collaborationSnapshot?.hasPendingChanges ?? false),
+    isDirty: hasPendingEditorChanges,
     flush: flushForNavigation,
     onError: setSaveError,
   });
@@ -627,6 +629,7 @@ export function EntryEditorInner({
                 status={combinedStatus}
                 error={collaborationSnapshot?.error ?? saveError}
                 onRetry={handleRetrySync}
+                hasPendingChanges={hasPendingEditorChanges}
                 className="mx-1.5"
               />
             ) : (

@@ -17,6 +17,7 @@ type Props = {
   status: CollaborationStatus;
   error: string | null;
   onRetry: () => void;
+  hasPendingChanges?: boolean;
   className?: string;
 };
 
@@ -34,7 +35,7 @@ const STATUS_DISPLAY: Record<
   synced: { saveStatus: "saved", label: "Synced", Icon: SaveCheck },
   offline: {
     saveStatus: "unsaved",
-    label: "Offline — saved locally",
+    label: "Offline",
     Icon: WifiOff,
   },
   error: { saveStatus: "unsaved", label: "Could not sync", Icon: AlertTriangle },
@@ -44,9 +45,15 @@ export function CollaborationStatusIndicator({
   status,
   error,
   onRetry,
+  hasPendingChanges = false,
   className,
 }: Props) {
-  const { saveStatus, label, Icon } = STATUS_DISPLAY[status];
+  const display = STATUS_DISPLAY[status];
+  const label =
+    status === "offline" && hasPendingChanges
+      ? "Offline — changes pending"
+      : display.label;
+  const { saveStatus, Icon } = display;
   const shouldShowRetry = status === "error" || status === "offline";
 
   return (
