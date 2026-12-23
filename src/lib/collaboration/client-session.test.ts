@@ -2474,6 +2474,69 @@ describe("persistencia IndexedDB", () => {
     }
   });
 
+  it("conserva pendientes las ediciones recuperadas si falla el primer envío y las reenvía al hacer flush", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const serverState = encodeYjsState(seeded.doc);
+    const cachedDoc = createEntryYDocFromState(serverState);
+    cachedDoc.getMap("scratch").set("edit", "offline");
+    const recoveredUpdate = Y.encodeStateAsUpdate(
+      cachedDoc,
+      Y.encodeStateVector(seeded.doc),
+    );
+    cachedDoc.destroy();
+    fakePersistence.state.onSync = (persistence, name, doc) => {
+      if (name !== "lorebook-entry:entry-1:g0") return;
+      Y.applyUpdate(doc as Y.Doc, recoveredUpdate, persistence);
+    };
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: serverState,
+      initialContent: [],
+      initialVersion: 1,
+    });
+
+    try {
+      await client.start();
+
+      expect(client.getBundle().doc.getMap("scratch").get("edit")).toBe(
+        "offline",
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(client.getSnapshot().status).toBe("offline");
+      expect(client.getSnapshot().hasPendingChanges).toBe(true);
+
+      await client.flush();
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(client.getSnapshot().hasPendingChanges).toBe(false);
+      const retryRequest = parseRequest(fetchMock.mock.calls[1]);
+      expect(retryRequest.documents[0].update).toBeDefined();
+    } finally {
+      client.stop();
+    }
+  });
+
   it("no inicia la persistencia del reset si el cliente se libera durante el guardado del puntero", async () => {
     let releaseWrite!: () => void;
     const writeGate = new Promise<void>((resolve) => {
