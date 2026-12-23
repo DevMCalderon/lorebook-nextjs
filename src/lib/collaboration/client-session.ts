@@ -1,7 +1,7 @@
 // Sesión cliente de edición colaborativa de una entry: mantiene el Y.Doc,
 // IndexedDB, awareness y el bucle de polling con reintentos y resets.
 import type { Block } from "@blocknote/core";
-import { clearDocument, IndexeddbPersistence } from "y-indexeddb";
+import { IndexeddbPersistence } from "y-indexeddb";
 import {
   Awareness,
   applyAwarenessUpdate,
@@ -27,6 +27,7 @@ import {
   type SyncResponse,
 } from "./protocol";
 import {
+  DEFAULT_DOCUMENT_FRAGMENT,
   encodeYjsDiff,
   encodeYjsStateVector,
 } from "./yjs-document";
@@ -34,6 +35,9 @@ import {
 const AUTOSAVE_DEBOUNCE_MS = 1500;
 const REMOTE_ORIGIN = Symbol("remote-sync");
 const ACK_STORAGE_PREFIX = "lorebook-collab-ack";
+const PERSISTENCE_CACHE_STORAGE_PREFIX = "lorebook-collab-persistence";
+const PERSISTENCE_CACHE_DB_NAME = "lorebook-collab-persistence-meta";
+const PERSISTENCE_CACHE_STORE_NAME = "entries";
 
 export type CollaborationStatus =
   | "connecting"
@@ -76,12 +80,534 @@ type ClientOptions = {
 
 type DocumentResponse = SyncResponse["documents"][number];
 
+type PersistenceCacheRecord = {
+  generation: number;
+  version: number;
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
 function getPersistenceName(entryId: string, generation: number): string {
   return `lorebook-entry:${entryId}:g${generation}`;
+}
+
+function getResetPersistenceName(
+  entryId: string,
+  generation: number,
+  resetVersion: number,
+): string {
+  return `${getPersistenceName(entryId, generation)}:c${resetVersion}`;
+}
+
+function getPersistenceCacheStorageKey(entryId: string): string {
+  return `${PERSISTENCE_CACHE_STORAGE_PREFIX}:${entryId}`;
+}
+
+function parsePersistenceCacheRecord(
+  value: unknown,
+): PersistenceCacheRecord | null {
+  if (
+    !isRecord(value) ||
+    !isNonNegativeInteger(value.generation) ||
+    !isNonNegativeInteger(value.version)
+  ) {
+    return null;
+  }
+  return { generation: value.generation, version: value.version };
+}
+
+function isNewerPersistenceRecord(
+  candidate: PersistenceCacheRecord,
+  current: PersistenceCacheRecord | null,
+): boolean {
+  if (!current) return true;
+  if (candidate.generation !== current.generation) {
+    return candidate.generation > current.generation;
+  }
+  return candidate.version > current.version;
+}
+
+function pickNewerPersistenceRecord(
+  candidate: PersistenceCacheRecord,
+  current: PersistenceCacheRecord | null,
+): PersistenceCacheRecord {
+  if (current && isNewerPersistenceRecord(current, candidate)) {
+    return current;
+  }
+  return candidate;
+}
+
+function readLocalPersistenceCacheRecord(
+  entryId: string,
+): PersistenceCacheRecord | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const stored = localStorage.getItem(getPersistenceCacheStorageKey(entryId));
+    if (!stored) return null;
+    return parsePersistenceCacheRecord(JSON.parse(stored));
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalPersistenceCacheRecord(
+  entryId: string,
+  record: PersistenceCacheRecord,
+): PersistenceCacheRecord {
+  try {
+    if (typeof localStorage === "undefined") return record;
+    const current = readLocalPersistenceCacheRecord(entryId);
+    const effective = pickNewerPersistenceRecord(record, current);
+    if (isNewerPersistenceRecord(effective, current)) {
+      localStorage.setItem(
+        getPersistenceCacheStorageKey(entryId),
+        JSON.stringify(effective),
+      );
+    }
+    return effective;
+  } catch {
+    // Sin localStorage queda el registro durable de IndexedDB.
+    return record;
+  }
+}
+
+function openPersistenceCacheDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(PERSISTENCE_CACHE_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains(PERSISTENCE_CACHE_STORE_NAME)) {
+        database.createObjectStore(PERSISTENCE_CACHE_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => {
+      const database = request.result;
+      database.onversionchange = () => database.close();
+      resolve(database);
+    };
+    request.onerror = () => {
+      reject(request.error ?? new Error("Could not open persistence metadata"));
+    };
+  });
+}
+
+async function readDurablePersistenceCacheRecord(
+  entryId: string,
+): Promise<PersistenceCacheRecord | null> {
+  if (typeof indexedDB === "undefined") return null;
+  let database: IDBDatabase | null = null;
+  try {
+    database = await openPersistenceCacheDatabase();
+    const openDatabase = database;
+    return await new Promise<PersistenceCacheRecord | null>((resolve) => {
+      const transaction = openDatabase.transaction(
+        PERSISTENCE_CACHE_STORE_NAME,
+        "readonly",
+      );
+      const request = transaction
+        .objectStore(PERSISTENCE_CACHE_STORE_NAME)
+        .get(entryId);
+      let record: PersistenceCacheRecord | null = null;
+      request.onsuccess = () => {
+        record = parsePersistenceCacheRecord(request.result);
+      };
+      transaction.oncomplete = () => resolve(record);
+      transaction.onerror = () => resolve(null);
+      transaction.onabort = () => resolve(null);
+    });
+  } catch {
+    return null;
+  } finally {
+    database?.close();
+  }
+}
+
+async function writeDurablePersistenceCacheRecord(
+  entryId: string,
+  record: PersistenceCacheRecord,
+): Promise<PersistenceCacheRecord> {
+  if (typeof indexedDB === "undefined") return record;
+  let database: IDBDatabase | null = null;
+  try {
+    database = await openPersistenceCacheDatabase();
+    const openDatabase = database;
+    return await new Promise<PersistenceCacheRecord>((resolve) => {
+      let effective = record;
+      let current: PersistenceCacheRecord | null = null;
+      const transaction = openDatabase.transaction(
+        PERSISTENCE_CACHE_STORE_NAME,
+        "readwrite",
+      );
+      const store = transaction.objectStore(PERSISTENCE_CACHE_STORE_NAME);
+      const readRequest = store.get(entryId);
+      readRequest.onsuccess = () => {
+        current = parsePersistenceCacheRecord(readRequest.result);
+        effective = pickNewerPersistenceRecord(record, current);
+        if (isNewerPersistenceRecord(effective, current)) {
+          store.put(effective, entryId);
+        }
+      };
+      transaction.oncomplete = () => resolve(effective);
+      // Si la escritura aborta, el registro nuevo no quedó guardado: devolver
+      // el puntero durable anterior evita abrir una caché que la recarga no verá.
+      transaction.onerror = () => resolve(current ?? effective);
+      transaction.onabort = () => resolve(current ?? effective);
+    });
+  } catch {
+    // IndexedDB puede estar bloqueada; el puntero de localStorage sigue disponible.
+    return record;
+  } finally {
+    database?.close();
+  }
+}
+
+async function readPersistenceDoc(
+  databaseName: string,
+): Promise<Y.Doc | null> {
+  if (typeof indexedDB === "undefined") return null;
+  let database: IDBDatabase | null = null;
+  try {
+    database = await new Promise<IDBDatabase | null>((resolve) => {
+      const request = indexedDB.open(databaseName);
+      request.onsuccess = () => {
+        const opened = request.result;
+        opened.onversionchange = () => opened.close();
+        resolve(opened);
+      };
+      request.onerror = () => resolve(null);
+    });
+    if (!database) return null;
+    const openDatabase = database;
+    const updates = await new Promise<Uint8Array[] | null>((resolve) => {
+      if (!openDatabase.objectStoreNames.contains("updates")) {
+        resolve(null);
+        return;
+      }
+      const transaction = openDatabase.transaction("updates", "readonly");
+      const request = transaction.objectStore("updates").getAll();
+      let values: Uint8Array[] = [];
+      request.onsuccess = () => {
+        if (Array.isArray(request.result)) {
+          values = request.result.filter(
+            (value): value is Uint8Array => value instanceof Uint8Array,
+          );
+        }
+      };
+      transaction.oncomplete = () => resolve(values);
+      transaction.onerror = () => resolve(null);
+      transaction.onabort = () => resolve(null);
+    });
+    if (!updates || updates.length === 0) return null;
+    const legacyDoc = new Y.Doc();
+    try {
+      for (const update of updates) {
+        Y.applyUpdate(legacyDoc, update, "legacy-persistence");
+      }
+    } catch {
+      legacyDoc.destroy();
+      return null;
+    }
+    return legacyDoc;
+  } catch {
+    return null;
+  } finally {
+    database?.close();
+  }
+}
+
+function parseResetPersistenceVersion(
+  databaseName: string,
+  resetPrefix: string,
+): number | null {
+  if (!databaseName.startsWith(resetPrefix)) return null;
+  const rawVersion = databaseName.slice(resetPrefix.length);
+  if (!/^\d+$/.test(rawVersion)) return null;
+  const version = Number(rawVersion);
+  return Number.isSafeInteger(version) ? version : null;
+}
+
+async function listPersistenceDatabaseNames(): Promise<string[]> {
+  if (typeof indexedDB === "undefined") return [];
+  if (typeof indexedDB.databases !== "function") return [];
+  try {
+    const databases = await indexedDB.databases();
+    return databases
+      .map((database) => database.name)
+      .filter((name): name is string => typeof name === "string");
+  } catch {
+    return [];
+  }
+}
+
+async function findLatestResetPersistenceVersion(
+  entryId: string,
+  generation: number,
+): Promise<number | null> {
+  const legacyName = getPersistenceName(entryId, generation);
+  const resetPrefix = `${legacyName}:c`;
+  const databaseNames = await listPersistenceDatabaseNames();
+  let latestVersion: number | null = null;
+  for (const databaseName of databaseNames) {
+    const resetVersion = parseResetPersistenceVersion(
+      databaseName,
+      resetPrefix,
+    );
+    if (
+      resetVersion !== null &&
+      (latestVersion === null || resetVersion > latestVersion)
+    ) {
+      latestVersion = resetVersion;
+    }
+  }
+  return latestVersion;
+}
+
+async function readRecoverablePersistenceDocs(
+  entryId: string,
+  generation: number,
+  activeResetVersion: number,
+): Promise<Y.Doc[]> {
+  const legacyName = getPersistenceName(entryId, generation);
+  const resetPrefix = `${legacyName}:c`;
+  const databaseNames = await listPersistenceDatabaseNames();
+  const candidates: Array<{ name: string; order: number }> = [];
+  for (const databaseName of databaseNames) {
+    if (databaseName === legacyName) {
+      candidates.push({ name: databaseName, order: -1 });
+      continue;
+    }
+    const resetVersion = parseResetPersistenceVersion(
+      databaseName,
+      resetPrefix,
+    );
+    // Incluye también cachés posteriores al puntero: si falló su publicación,
+    // son huérfanas y pueden contener ediciones locales aún sin sincronizar.
+    if (resetVersion !== null && resetVersion !== activeResetVersion) {
+      candidates.push({ name: databaseName, order: resetVersion });
+    }
+  }
+  candidates.sort((first, second) => first.order - second.order);
+
+  const docs: Y.Doc[] = [];
+  for (const candidate of candidates) {
+    const doc = await readPersistenceDoc(candidate.name);
+    if (doc) docs.push(doc);
+  }
+  return docs;
+}
+
+type LegacyPersistenceReference = {
+  targetSatisfied: boolean;
+  referencedKey: string | null;
+};
+
+type LegacyPersistenceStruct = {
+  key: string;
+  struct: Y.Item | Y.GC | Y.Skip;
+  references: LegacyPersistenceReference[];
+  hasDocumentRoot: boolean;
+  hasItem: boolean;
+};
+
+type LegacyStructInterval = {
+  clock: number;
+  length: number;
+  key: string;
+};
+
+function getStructKey(clientId: number, clock: number): string {
+  return `${clientId}:${clock}`;
+}
+
+function findStructKeyForId(
+  intervalsByClient: Map<number, LegacyStructInterval[]>,
+  id: Y.ID,
+): string | null {
+  const intervals = intervalsByClient.get(id.client);
+  if (!intervals || intervals.length === 0) return null;
+  let low = 0;
+  let high = intervals.length - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    const interval = intervals[middle];
+    if (id.clock < interval.clock) {
+      high = middle - 1;
+    } else if (id.clock >= interval.clock + interval.length) {
+      low = middle + 1;
+    } else {
+      return interval.key;
+    }
+  }
+  return null;
+}
+
+function filterLegacyPersistenceDoc(target: Y.Doc, legacy: Y.Doc): boolean {
+  const targetClients = Y.decodeStateVector(encodeYjsStateVector(target));
+  const decoded = Y.decodeUpdate(Y.encodeStateAsUpdate(legacy));
+  const structs = new Map<string, LegacyPersistenceStruct>();
+  const intervalsByClient = new Map<number, LegacyStructInterval[]>();
+
+  for (const struct of decoded.structs) {
+    const key = getStructKey(struct.id.client, struct.id.clock);
+    structs.set(key, {
+      key,
+      struct,
+      references: [],
+      hasDocumentRoot: false,
+      hasItem: struct instanceof Y.Item,
+    });
+    const intervals = intervalsByClient.get(struct.id.client) ?? [];
+    intervals.push({
+      clock: struct.id.clock,
+      length: struct.length,
+      key,
+    });
+    intervalsByClient.set(struct.id.client, intervals);
+  }
+  for (const intervals of intervalsByClient.values()) {
+    intervals.sort((first, second) => first.clock - second.clock);
+  }
+
+  for (const node of structs.values()) {
+    if (!(node.struct instanceof Y.Item)) continue;
+    const addReference = (value: unknown) => {
+      if (!(value instanceof Y.ID)) return;
+      const targetClock = targetClients.get(value.client);
+      const targetSatisfied =
+        targetClock !== undefined && value.clock < targetClock;
+      node.references.push({
+        targetSatisfied,
+        referencedKey: targetSatisfied
+          ? null
+          : findStructKeyForId(intervalsByClient, value),
+      });
+    };
+    addReference(node.struct.origin);
+    addReference(node.struct.rightOrigin);
+    addReference(node.struct.parent);
+    if (
+      typeof node.struct.parent === "string" &&
+      node.struct.parent === DEFAULT_DOCUMENT_FRAGMENT
+    ) {
+      node.hasDocumentRoot = true;
+    }
+  }
+
+  // Acepta structs solo si todas sus dependencias ya pertenecen al documento
+  // canónico o a structs aceptados. Así una edición con referencias mutuas
+  // entre clientes de la misma línea sobrevive, pero una edición que tiende un
+  // puente hacia una semilla vieja no arrastra esa semilla de vuelta.
+  const acceptedKeys = new Set<string>();
+  const requiredGcKeys = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const node of structs.values()) {
+      if (!node.hasItem || acceptedKeys.has(node.key)) continue;
+      if (!(node.struct instanceof Y.Item)) continue;
+      let unresolved = false;
+      let lineageAnchor = false;
+      const gcDependencies: string[] = [];
+      for (const reference of node.references) {
+        if (reference.targetSatisfied) {
+          lineageAnchor = true;
+          continue;
+        }
+        if (reference.referencedKey === null) {
+          unresolved = true;
+          break;
+        }
+        const referencedNode = structs.get(reference.referencedKey);
+        if (!referencedNode) {
+          unresolved = true;
+          break;
+        }
+        if (referencedNode.struct instanceof Y.GC) {
+          gcDependencies.push(reference.referencedKey);
+          continue;
+        }
+        if (referencedNode.struct instanceof Y.Skip) {
+          unresolved = true;
+          break;
+        }
+        if (acceptedKeys.has(reference.referencedKey)) {
+          lineageAnchor = true;
+          continue;
+        }
+        unresolved = true;
+        break;
+      }
+      if (unresolved) continue;
+      const clientInTarget = targetClients.has(node.struct.id.client);
+      const independentRootEdit =
+        node.references.length === 0 && !node.hasDocumentRoot;
+      if (!lineageAnchor && !clientInTarget && !independentRootEdit) continue;
+      acceptedKeys.add(node.key);
+      for (const key of gcDependencies) requiredGcKeys.add(key);
+      changed = true;
+    }
+  }
+
+  const includedKeys = new Set([...acceptedKeys, ...requiredGcKeys]);
+  let hasIncludedStructs = false;
+  for (const [clientId, clientStructs] of Array.from(
+    legacy.store.clients.entries(),
+  )) {
+    let includedCount = 0;
+    const filteredStructs: Array<Y.GC | Y.Item> = [];
+    for (const struct of clientStructs) {
+      const key = getStructKey(struct.id.client, struct.id.clock);
+      if (includedKeys.has(key)) {
+        includedCount += 1;
+        filteredStructs.push(struct);
+      } else {
+        // Conserva los relojes contiguos del cliente para que sus ediciones
+        // compatibles posteriores se integren sin reintroducir la semilla vieja.
+        filteredStructs.push(new Y.GC(struct.id, struct.length));
+      }
+    }
+    if (includedCount === 0) {
+      legacy.store.clients.delete(clientId);
+    } else {
+      hasIncludedStructs = true;
+      if (includedCount < clientStructs.length) {
+        legacy.store.clients.set(clientId, filteredStructs);
+      }
+    }
+  }
+  if (!hasIncludedStructs) return false;
+  Y.applyUpdate(target, Y.encodeStateAsUpdate(legacy));
+  return true;
+}
+
+async function readPersistenceCacheRecord(
+  entryId: string,
+): Promise<PersistenceCacheRecord | null> {
+  const local = readLocalPersistenceCacheRecord(entryId);
+  const durable = await readDurablePersistenceCacheRecord(entryId);
+  if (!local) return durable;
+  if (!durable) return local;
+  return pickNewerPersistenceRecord(local, durable);
+}
+
+async function writePersistenceCacheRecord(
+  entryId: string,
+  record: PersistenceCacheRecord,
+): Promise<PersistenceCacheRecord> {
+  const localEffective = writeLocalPersistenceCacheRecord(entryId, record);
+  const durableEffective = await writeDurablePersistenceCacheRecord(
+    entryId,
+    localEffective,
+  );
+  // Si IndexedDB conservaba un registro posterior, se sube también a
+  // localStorage para que ambos almacenes apunten a la misma caché.
+  return writeLocalPersistenceCacheRecord(entryId, durableEffective);
 }
 
 function getAckStorageKey(entryId: string, generation: number): string {
@@ -116,6 +642,7 @@ export class EntryCollaborationClient {
   private readonly identity: PresenceIdentity;
   private readonly pollIntervalMs: number;
   private readonly onDocumentReplaced?: (bundle: DocumentBundle) => void;
+  private readonly initialHasServerDoc: boolean;
 
   private doc: Y.Doc;
   private awareness: Awareness;
@@ -181,6 +708,7 @@ export class EntryCollaborationClient {
     this.identity = options.identity;
     this.pollIntervalMs = options.pollIntervalMs;
     this.onDocumentReplaced = options.onDocumentReplaced;
+    this.initialHasServerDoc = options.initialYdoc !== null;
     this.version = options.initialVersion;
     this.generation = options.initialGeneration;
     this.seedBlocks = options.initialYdoc === null ? options.initialContent : null;
@@ -290,7 +818,7 @@ export class EntryCollaborationClient {
   private async initialize(): Promise<void> {
     if (this.disposed) return;
     this.setSnapshot({ status: "connecting", error: null });
-    this.persistenceReadyPromise = this.startPersistenceForCurrentDoc();
+    this.persistenceReadyPromise = this.startInitialPersistence();
     await this.persistenceReadyPromise;
     this.initialized = true;
     if (this.disposed || this.stopped) return;
@@ -375,17 +903,109 @@ export class EntryCollaborationClient {
     return awareness;
   }
 
-  private async startPersistenceForCurrentDoc(): Promise<void> {
+  private async startInitialPersistence(): Promise<void> {
+    const persistenceName = await this.resolveInitialPersistenceName();
+    if (this.disposed) return;
+    const legacyName = getPersistenceName(this.entryId, this.generation);
+    const resetVersion = parseResetPersistenceVersion(
+      persistenceName,
+      `${legacyName}:c`,
+    );
+    if (resetVersion !== null) {
+      const recoverableDocs = await readRecoverablePersistenceDocs(
+        this.entryId,
+        this.generation,
+        resetVersion,
+      );
+      try {
+        if (this.disposed) return;
+        for (const legacyDoc of recoverableDocs) {
+          try {
+            filterLegacyPersistenceDoc(this.doc, legacyDoc);
+          } catch {
+            // Una caché histórica dañada no debe impedir abrir la caché actual.
+          }
+        }
+      } finally {
+        for (const legacyDoc of recoverableDocs) {
+          legacyDoc.destroy();
+        }
+      }
+    }
+    if (this.disposed) return;
+    await this.startPersistenceForCurrentDoc(persistenceName);
+  }
+
+  private async resolveInitialPersistenceName(): Promise<string> {
+    if (this.initialHasServerDoc) {
+      const stored = await readPersistenceCacheRecord(this.entryId);
+      if (stored) {
+        // Si localStorage e IndexedDB quedaron desincronizados tras un fallo de
+        // escritura, ambos deben apuntar al registro más reciente antes de
+        // elegir la caché para que una recarga posterior no vuelva a la vieja.
+        const effective = await writePersistenceCacheRecord(
+          this.entryId,
+          stored,
+        );
+        if (effective.generation === this.generation) {
+          return getResetPersistenceName(
+            this.entryId,
+            this.generation,
+            effective.version,
+          );
+        }
+      }
+      // Sin puntero (o con uno de otra generación), una caché de reset
+      // huérfana es la única forma de recuperar ediciones si falló la
+      // publicación del puntero.
+      const orphanVersion = await findLatestResetPersistenceVersion(
+        this.entryId,
+        this.generation,
+      );
+      if (orphanVersion !== null) {
+        return getResetPersistenceName(
+          this.entryId,
+          this.generation,
+          orphanVersion,
+        );
+      }
+    }
+    // Sin puntero se conserva el nombre histórico para no abandonar cachés
+    // existentes con ediciones que aún no se sincronizaron.
+    return getPersistenceName(this.entryId, this.generation);
+  }
+
+  private async startPersistenceForCurrentDoc(
+    persistenceName: string,
+  ): Promise<void> {
     if (typeof indexedDB === "undefined") return;
 
     let persistence: IndexeddbPersistence | null = null;
     try {
-      persistence = new IndexeddbPersistence(
-        getPersistenceName(this.entryId, this.generation),
-        this.doc,
+      const confirmedDeleteSet = Y.createDeleteSetFromStructStore(
+        this.doc.store,
       );
+      persistence = new IndexeddbPersistence(persistenceName, this.doc);
       this.persistence = persistence;
       await waitForPersistenceSync(persistence);
+      if (this.disposed || this.persistence !== persistence) return;
+      // y-indexeddb aplica las ediciones recuperadas con el proveedor como
+      // origen, que handleDocUpdate ignora; si superan el estado confirmado
+      // hay que marcarlas como pendientes para que flush y la UI las vean.
+      const pendingUpdate = encodeYjsDiff(
+        this.doc,
+        this.ackedStateVector ?? createEmptyStateVector(),
+      );
+      const decodedPending = Y.decodeUpdate(pendingUpdate);
+      const recoveredDeleteSet = Y.createDeleteSetFromStructStore(
+        this.doc.store,
+      );
+      if (
+        decodedPending.structs.length > 0 ||
+        !Y.equalDeleteSets(confirmedDeleteSet, recoveredDeleteSet)
+      ) {
+        this.markLocalChange();
+      }
     } catch {
       // Sin IndexedDB la edición sigue funcionando en memoria.
       if (persistence && this.persistence === persistence) {
@@ -655,6 +1275,26 @@ export class EntryCollaborationClient {
     }
     const stateBytes = decodeUpdatePayload(documentResponse.update);
     const newDoc = createEntryYDocFromState(stateBytes);
+    const nextGeneration = documentResponse.generation;
+    const nextVersion = documentResponse.version;
+    // El reset estrena identidad de caché para no mezclar la semilla local
+    // antigua con el documento canónico aunque la generación no cambie. Si el
+    // puntero ya apunta a un reset más reciente de la misma generación, se
+    // reutiliza esa identidad para que la recarga no pierda ediciones locales.
+    const effectiveRecord = await writePersistenceCacheRecord(this.entryId, {
+      generation: nextGeneration,
+      version: nextVersion,
+    });
+    if (this.disposed) {
+      newDoc.destroy();
+      return;
+    }
+    const alignedWithPointer = effectiveRecord.generation === nextGeneration;
+    const persistenceName = getResetPersistenceName(
+      this.entryId,
+      nextGeneration,
+      alignedWithPointer ? effectiveRecord.version : nextVersion,
+    );
     const oldDoc = this.doc;
     const oldPersistence = this.persistence;
 
@@ -663,22 +1303,19 @@ export class EntryCollaborationClient {
     oldDoc.off("update", this.handleDocUpdate);
 
     if (oldPersistence) {
-      const oldPersistenceName = oldPersistence.name;
       try {
         await oldPersistence.destroy();
       } catch {
         // Si IndexedDB falla, el documento nuevo sigue siendo válido en memoria.
       }
-      try {
-        await clearDocument(oldPersistenceName);
-      } catch {
-        // El borrado es best-effort; el estado nuevo se persiste igualmente.
-      }
+      // No se borra la base con clearDocument: es compartida entre pestañas y
+      // deleteDatabase cerraría sus conexiones activas, dejando proveedores de
+      // y-indexeddb escribiendo sobre una conexión cerrada (InvalidStateError).
     }
     oldDoc.destroy();
 
-    this.generation = documentResponse.generation;
-    this.version = documentResponse.version;
+    this.generation = nextGeneration;
+    this.version = nextVersion;
     this.doc = newDoc;
     this.awareness = this.createAwareness(newDoc);
     this.seedBlocks = null;
@@ -689,7 +1326,8 @@ export class EntryCollaborationClient {
     this.ackedStateVector = encodeYjsStateVector(newDoc);
     this.storeAckedStateVector(this.ackedStateVector);
 
-    this.persistenceReadyPromise = this.startPersistenceForCurrentDoc();
+    this.persistenceReadyPromise =
+      this.startPersistenceForCurrentDoc(persistenceName);
     this.setSnapshot({
       status: "synced",
       error: null,

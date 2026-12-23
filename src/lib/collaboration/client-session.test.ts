@@ -2,9 +2,12 @@
 // siembra de entries antiguas, omisión de updates vacíos y reemplazo de
 // documento cuando cambia la generación.
 import type { Block } from "@blocknote/core";
+import { clearDocument } from "y-indexeddb";
+import * as Y from "yjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EntryCollaborationClient } from "./client-session";
 import {
+  createEntryYDocFromState,
   deriveEntryDocumentState,
   seedEntryDocument,
 } from "./entry-document";
@@ -28,6 +31,10 @@ const fakePersistence = vi.hoisted(() => {
     openRejects: false,
     syncResolves: true,
     destroyed: 0,
+    names: [] as string[],
+    onSync: null as
+      | ((persistence: unknown, name: string, doc: unknown) => void)
+      | null,
   };
 
   class FakeIndexeddbPersistence {
@@ -37,13 +44,17 @@ const fakePersistence = vi.hoisted(() => {
     readonly _db: Promise<unknown>;
 
     constructor(name: string, doc: unknown) {
+      state.names.push(name);
       this.name = name;
       this.doc = doc;
       this._db = state.openRejects
         ? Promise.reject(new Error("IndexedDB access denied"))
         : Promise.resolve({});
       this.whenSynced = state.syncResolves
-        ? Promise.resolve(this)
+        ? Promise.resolve().then(() => {
+            state.onSync?.(this, name, doc);
+            return this;
+          })
         : new Promise(() => undefined);
     }
 
@@ -60,6 +71,22 @@ vi.mock("y-indexeddb", () => ({
   IndexeddbPersistence: fakePersistence.FakeIndexeddbPersistence,
   clearDocument: vi.fn(),
 }));
+
+const yjsMockState = vi.hoisted(() => ({ failNextDecodeUpdate: false }));
+
+vi.mock("yjs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("yjs")>();
+  return {
+    ...actual,
+    decodeUpdate: (...args: Parameters<typeof actual.decodeUpdate>) => {
+      if (yjsMockState.failNextDecodeUpdate) {
+        yjsMockState.failNextDecodeUpdate = false;
+        throw new Error("Corrupt legacy cache");
+      }
+      return actual.decodeUpdate(...args);
+    },
+  };
+});
 
 const defaultProps = {
   backgroundColor: "default",
@@ -120,11 +147,138 @@ async function waitForDispose() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+type FakeIndexedDbRequest = {
+  result?: unknown;
+  onupgradeneeded: (() => void) | null;
+  onsuccess: (() => void) | null;
+  onerror: (() => void) | null;
+};
+
+type FakeIndexedDbTransaction = {
+  oncomplete: (() => void) | null;
+  onerror: (() => void) | null;
+  onabort: (() => void) | null;
+  objectStore: () => {
+    get: (key: string) => FakeIndexedDbRequest;
+    getAll: () => FakeIndexedDbRequest;
+    put: (value: unknown, key: string) => void;
+  };
+};
+
+type FakeIndexedDbHooks = {
+  onReadWriteTransaction?: () => Promise<void> | void;
+  abortOnWrite?: () => boolean;
+};
+
+// Simula solo lo que usa el puntero durable y la migración de caché: apertura,
+// lectura, getAll y escritura con transacciones que completan tras sus requests.
+function installFakeIndexedDb(hooks: FakeIndexedDbHooks = {}) {
+  const databases = new Map<string, Map<string, unknown>>();
+  const factory = {
+    databases: () =>
+      Promise.resolve(
+        Array.from(databases.keys()).map((name) => ({ name })),
+      ),
+    open(name: string) {
+      const request: FakeIndexedDbRequest = {
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+      };
+      queueMicrotask(() => {
+        let store = databases.get(name);
+        const isNew = !store;
+        if (!store) {
+          store = new Map();
+          databases.set(name, store);
+        }
+        const storeData = store;
+        const database = {
+          objectStoreNames: { contains: () => !isNew },
+          createObjectStore: () => undefined,
+          close: () => undefined,
+          onversionchange: null as (() => void) | null,
+          transaction: (_storeName: string, mode?: string) => {
+            let writeAborted = false;
+            const transaction: FakeIndexedDbTransaction = {
+              oncomplete: null,
+              onerror: null,
+              onabort: null,
+              objectStore: () => ({
+                get: (key: string) => {
+                  const getRequest: FakeIndexedDbRequest = {
+                    onupgradeneeded: null,
+                    onsuccess: null,
+                    onerror: null,
+                  };
+                  queueMicrotask(() => {
+                    getRequest.result = storeData.get(key);
+                    getRequest.onsuccess?.();
+                  });
+                  return getRequest;
+                },
+                getAll: () => {
+                  const getAllRequest: FakeIndexedDbRequest = {
+                    onupgradeneeded: null,
+                    onsuccess: null,
+                    onerror: null,
+                  };
+                  queueMicrotask(() => {
+                    getAllRequest.result = Array.from(storeData.values());
+                    getAllRequest.onsuccess?.();
+                  });
+                  return getAllRequest;
+                },
+                put: (value: unknown, key: string) => {
+                  if (mode === "readwrite" && hooks.abortOnWrite?.()) {
+                    writeAborted = true;
+                    queueMicrotask(() => transaction.onabort?.());
+                    return;
+                  }
+                  storeData.set(key, value);
+                },
+              }),
+            };
+            const complete = () => {
+              queueMicrotask(() => {
+                queueMicrotask(() => {
+                  if (!writeAborted) transaction.oncomplete?.();
+                });
+              });
+            };
+            const pending =
+              mode === "readwrite" && hooks.onReadWriteTransaction
+                ? hooks.onReadWriteTransaction()
+                : undefined;
+            if (pending) {
+              void pending.then(complete);
+            } else {
+              complete();
+            }
+            return transaction;
+          },
+        };
+        request.result = database;
+        if (isNew) request.onupgradeneeded?.();
+        request.onsuccess?.();
+      });
+      return request;
+    },
+  };
+  vi.stubGlobal("indexedDB", factory);
+  return { databases };
+}
+
 beforeEach(() => {
   sessionStorage.clear();
+  localStorage.clear();
   fakePersistence.state.openRejects = false;
   fakePersistence.state.syncResolves = true;
   fakePersistence.state.destroyed = 0;
+  fakePersistence.state.names = [];
+  fakePersistence.state.onSync = null;
+  yjsMockState.failNextDecodeUpdate = false;
+  vi.mocked(clearDocument).mockClear();
 });
 
 afterEach(async () => {
@@ -656,6 +810,10 @@ describe("EntryCollaborationClient", () => {
 });
 
 describe("persistencia IndexedDB", () => {
+  beforeEach(() => {
+    vi.stubGlobal("indexedDB", {});
+  });
+
   it("continúa en memoria si IndexedDB falla al abrir", async () => {
     vi.stubGlobal("indexedDB", {});
     fakePersistence.state.openRejects = true;
@@ -691,6 +849,1814 @@ describe("persistencia IndexedDB", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(client.getSnapshot().status).toBe("synced");
       expect(fakePersistence.state.destroyed).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("abre una caché nueva cuando el reset cambia la generación", async () => {
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 2,
+              generation: 1,
+              update: [encodeBase64(encodeYjsState(seeded.doc))],
+              reset: true,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: null,
+      initialContent: [paragraph("Hola")],
+    });
+
+    try {
+      await client.start();
+
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0",
+        "lorebook-entry:entry-1:g1:c2",
+      ]);
+      expect(clearDocument).not.toHaveBeenCalled();
+      expect(
+        JSON.parse(
+          localStorage.getItem("lorebook-collab-persistence:entry-1") ?? "null",
+        ),
+      ).toEqual({ generation: 1, version: 2 });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("no borra la base compartida en un reset de la misma generación", async () => {
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [encodeBase64(encodeYjsState(seeded.doc))],
+              reset: true,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: null,
+      initialContent: [paragraph("Hola")],
+    });
+
+    try {
+      await client.start();
+
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0",
+        "lorebook-entry:entry-1:g0:c1",
+      ]);
+      expect(clearDocument).not.toHaveBeenCalled();
+      expect(
+        JSON.parse(
+          localStorage.getItem("lorebook-collab-persistence:entry-1") ?? "null",
+        ),
+      ).toEqual({ generation: 0, version: 1 });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("reutiliza la caché del reset al recargar", async () => {
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [encodeBase64(encodeYjsState(seeded.doc))],
+                reset: true,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 5,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const firstClient = createClient({
+      initialYdoc: null,
+      initialContent: [paragraph("Hola")],
+    });
+
+    try {
+      await firstClient.start();
+    } finally {
+      firstClient.stop();
+    }
+    await waitForDispose();
+
+    const reloadedClient = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await reloadedClient.start();
+
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0",
+        "lorebook-entry:entry-1:g0:c1",
+        "lorebook-entry:entry-1:g0:c1",
+      ]);
+      expect(clearDocument).not.toHaveBeenCalled();
+    } finally {
+      reloadedClient.stop();
+    }
+  });
+
+  it("mantiene la misma caché al recargar aunque cambie la versión del servidor", async () => {
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 5,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const firstClient = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 1,
+    });
+
+    try {
+      await firstClient.start();
+      expect(firstClient.getSnapshot().version).toBe(5);
+    } finally {
+      firstClient.stop();
+    }
+    await waitForDispose();
+
+    const reloadedClient = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await reloadedClient.start();
+
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0",
+        "lorebook-entry:entry-1:g0",
+      ]);
+      expect(clearDocument).not.toHaveBeenCalled();
+    } finally {
+      reloadedClient.stop();
+    }
+  });
+
+  it("no usa el puntero de reset mientras la entrada aún no tiene documento del servidor", async () => {
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 1 }),
+    );
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [encodeBase64(encodeYjsState(seeded.doc))],
+              reset: true,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: null,
+      initialContent: [paragraph("Hola")],
+    });
+
+    try {
+      await client.start();
+
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0",
+        "lorebook-entry:entry-1:g0:c1",
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("ignora un puntero de caché corrupto y sigue sincronizando", async () => {
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      "{not-json",
+    );
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0",
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("no retrocede el puntero de caché con una respuesta de reset obsoleta", async () => {
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 5 }),
+    );
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [encodeBase64(encodeYjsState(seeded.doc))],
+              reset: true,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await client.start();
+
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c5",
+        "lorebook-entry:entry-1:g0:c5",
+      ]);
+      expect(
+        JSON.parse(
+          localStorage.getItem("lorebook-collab-persistence:entry-1") ?? "null",
+        ),
+      ).toEqual({ generation: 0, version: 5 });
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("reutiliza el puntero durable de IndexedDB aunque localStorage esté bloqueado", async () => {
+    const fake = installFakeIndexedDb();
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+      setItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+    });
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [encodeBase64(encodeYjsState(seeded.doc))],
+                reset: true,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 5,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const firstClient = createClient({
+      initialYdoc: null,
+      initialContent: [paragraph("Hola")],
+    });
+
+    try {
+      await firstClient.start();
+      expect(
+        fake.databases
+          .get("lorebook-collab-persistence-meta")
+          ?.get("entry-1"),
+      ).toEqual({ generation: 0, version: 1 });
+    } finally {
+      firstClient.stop();
+    }
+    await waitForDispose();
+
+    const reloadedClient = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await reloadedClient.start();
+
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0",
+        "lorebook-entry:entry-1:g0:c1",
+        "lorebook-entry:entry-1:g0:c1",
+      ]);
+      expect(clearDocument).not.toHaveBeenCalled();
+    } finally {
+      reloadedClient.stop();
+    }
+  });
+
+  it("elige el puntero más reciente entre localStorage e IndexedDB", async () => {
+    const fake = installFakeIndexedDb();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 5 }]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 1 }),
+    );
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 5,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await client.start();
+
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c5",
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("no retrocede el registro durable con una respuesta de reset obsoleta", async () => {
+    const fake = installFakeIndexedDb();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 5 }]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 5 }),
+    );
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [encodeBase64(encodeYjsState(seeded.doc))],
+              reset: true,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await client.start();
+
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c5",
+        "lorebook-entry:entry-1:g0:c5",
+      ]);
+      expect(
+        fake.databases
+          .get("lorebook-collab-persistence-meta")
+          ?.get("entry-1"),
+      ).toEqual({ generation: 0, version: 5 });
+      expect(client.getSnapshot().version).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("conserva la caché del puntero tras un reset obsoleto al editar y recargar antes de sincronizar", async () => {
+    const fake = installFakeIndexedDb();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 5 }]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 5 }),
+    );
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [encodeBase64(encodeYjsState(seeded.doc))],
+                reset: true,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 5,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const firstClient = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await firstClient.start();
+      firstClient.getBundle().doc.getMap("scratch").set("edit", "local");
+      expect(firstClient.getSnapshot().hasPendingChanges).toBe(true);
+    } finally {
+      firstClient.stop();
+    }
+    await waitForDispose();
+
+    const reloadedClient = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await reloadedClient.start();
+
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c5",
+        "lorebook-entry:entry-1:g0:c5",
+        "lorebook-entry:entry-1:g0:c5",
+      ]);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      reloadedClient.stop();
+    }
+  });
+
+  it("migra las ediciones de la caché histórica con la misma línea del documento", async () => {
+    const fake = installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const legacyDoc = createEntryYDocFromState(seeded.ydoc);
+    legacyDoc.getMap("scratch").set("edit", "local");
+    const legacyUpdate = encodeYjsState(legacyDoc);
+    legacyDoc.destroy();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 5 }]]),
+    );
+    fake.databases.set(
+      "lorebook-entry:entry-1:g0",
+      new Map([["1", legacyUpdate]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 5 }),
+    );
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 5,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await client.start();
+
+      expect(
+        client.getBundle().doc.getMap("scratch").get("edit"),
+      ).toBe("local");
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c5",
+      ]);
+      const request = parseRequest(fetchMock.mock.calls[0]);
+      expect(request.documents[0].update).toBeDefined();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("conserva la primera edición de un documento vacío al migrar la caché", async () => {
+    const fake = installFakeIndexedDb();
+    const seeded = seedEntryDocument([]);
+    const legacyDoc = createEntryYDocFromState(seeded.ydoc);
+    legacyDoc
+      .getXmlFragment("document")
+      .insert(0, [new Y.XmlElement("blockgroup")]);
+    const legacyUpdate = encodeYjsState(legacyDoc);
+    legacyDoc.destroy();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 1 }]]),
+    );
+    fake.databases.set(
+      "lorebook-entry:entry-1:g0",
+      new Map([["1", legacyUpdate]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 1 }),
+    );
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 1,
+    });
+
+    try {
+      await client.start();
+
+      const recoveredFragment =
+        client.getBundle().doc.getXmlFragment("document");
+      expect(recoveredFragment.length).toBe(1);
+      expect(recoveredFragment.toString()).toContain("blockgroup");
+      const request = parseRequest(fetchMock.mock.calls[0]);
+      expect(request.documents[0].update).toBeDefined();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("no fusiona una semilla vieja de otra línea al abrir la caché de reset", async () => {
+    const fake = installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const staleSeed = seedEntryDocument([paragraph("Vieja")]);
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 5 }]]),
+    );
+    fake.databases.set(
+      "lorebook-entry:entry-1:g0",
+      new Map([["1", encodeYjsState(staleSeed.doc)]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 5 }),
+    );
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 5,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await client.start();
+
+      const plainText = deriveEntryDocumentState(
+        client.getBundle().doc,
+      ).plainText;
+      expect(plainText).toBe("Hola");
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c5",
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("migra solo la línea compatible cuando la caché histórica mezcla dos semillas", async () => {
+    const fake = installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const staleSeed = seedEntryDocument([paragraph("Vieja")]);
+    const legacyDoc = createEntryYDocFromState(seeded.ydoc);
+    Y.applyUpdate(legacyDoc, staleSeed.ydoc);
+    legacyDoc.getMap("scratch").set("edit", "local");
+    const legacyUpdate = encodeYjsState(legacyDoc);
+    legacyDoc.destroy();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 5 }]]),
+    );
+    fake.databases.set(
+      "lorebook-entry:entry-1:g0",
+      new Map([["1", legacyUpdate]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 5 }),
+    );
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 5,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await client.start();
+
+      const documentState = deriveEntryDocumentState(
+        client.getBundle().doc,
+      );
+      expect(documentState.plainText).toBe("Hola");
+      expect(documentState.blocks).toHaveLength(1);
+      expect(
+        client.getBundle().doc.getMap("scratch").get("edit"),
+      ).toBe("local");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("recupera las ediciones pendientes de una caché de reset anterior", async () => {
+    const fake = installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const previousResetDoc = createEntryYDocFromState(seeded.ydoc);
+    previousResetDoc.getMap("scratch").set("edit", "from-previous-reset");
+    const previousResetUpdate = encodeYjsState(previousResetDoc);
+    previousResetDoc.destroy();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 2 }]]),
+    );
+    fake.databases.set(
+      "lorebook-entry:entry-1:g0:c1",
+      new Map([["1", previousResetUpdate]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 2 }),
+    );
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 2,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 2,
+    });
+
+    try {
+      await client.start();
+
+      expect(
+        client.getBundle().doc.getMap("scratch").get("edit"),
+      ).toBe("from-previous-reset");
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c2",
+      ]);
+      const request = parseRequest(fetchMock.mock.calls[0]);
+      expect(request.documents[0].update).toBeDefined();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("excluye una semilla vieja aunque comparta clientID con una edición compatible", async () => {
+    const fake = installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const staleSeed = seedEntryDocument([paragraph("Vieja")]);
+    const legacyDoc = staleSeed.doc;
+    const sharedClientId = legacyDoc.clientID;
+    Y.applyUpdate(legacyDoc, seeded.ydoc);
+    const clockBeforeEdit =
+      Y.decodeStateVector(Y.encodeStateVector(legacyDoc)).get(
+        sharedClientId,
+      ) ?? 0;
+    expect(clockBeforeEdit).toBeGreaterThan(0);
+    const fragment = legacyDoc.getXmlFragment("document");
+    const canonicalGroup = Array.from(
+      { length: fragment.length },
+      (_, index) => fragment.get(index),
+    ).find((child) => child.toString().includes("Hola"));
+    expect(canonicalGroup).toBeDefined();
+    canonicalGroup!.setAttribute("data-local-edit", "yes");
+    const clockAfterEdit =
+      Y.decodeStateVector(Y.encodeStateVector(legacyDoc)).get(
+        sharedClientId,
+      ) ?? 0;
+    expect(clockAfterEdit).toBeGreaterThan(clockBeforeEdit);
+    const legacyUpdate = encodeYjsState(legacyDoc);
+    legacyDoc.destroy();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 5 }]]),
+    );
+    fake.databases.set(
+      "lorebook-entry:entry-1:g0",
+      new Map([["1", legacyUpdate]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 5 }),
+    );
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 5,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await client.start();
+
+      const documentState = deriveEntryDocumentState(
+        client.getBundle().doc,
+      );
+      expect(documentState.plainText).toBe("Hola");
+      expect(documentState.blocks).toHaveLength(1);
+      const recoveredFragment = client.getBundle().doc.getXmlFragment(
+        "document",
+      );
+      expect(recoveredFragment.length).toBe(1);
+      expect(
+        recoveredFragment.get(0).getAttribute("data-local-edit"),
+      ).toBe("yes");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("conserva ediciones con referencias mutuas entre clientes de la misma línea", async () => {
+    const fake = installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const docA = createEntryYDocFromState(seeded.ydoc);
+    const docB = createEntryYDocFromState(seeded.ydoc);
+    const fragmentA = docA.getXmlFragment("document");
+    fragmentA.insert(fragmentA.length, [new Y.XmlElement("noteA")]);
+    Y.applyUpdate(docB, encodeYjsState(docA));
+    const fragmentB = docB.getXmlFragment("document");
+    fragmentB.insert(fragmentB.length, [new Y.XmlElement("noteB")]);
+    Y.applyUpdate(docA, encodeYjsState(docB));
+    const fragmentA2 = docA.getXmlFragment("document");
+    fragmentA2.insert(fragmentA2.length, [new Y.XmlElement("noteA2")]);
+    const legacyUpdate = encodeYjsState(docA);
+    docA.destroy();
+    docB.destroy();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 5 }]]),
+    );
+    fake.databases.set(
+      "lorebook-entry:entry-1:g0",
+      new Map([["1", legacyUpdate]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 5 }),
+    );
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 5,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await client.start();
+
+      const recoveredFragment = client.getBundle().doc.getXmlFragment(
+        "document",
+      );
+      expect(recoveredFragment.toString()).toContain("notea2");
+      expect(recoveredFragment.length).toBe(4);
+      const request = parseRequest(fetchMock.mock.calls[0]);
+      expect(request.documents[0].update).toBeDefined();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("no reintroduce una semilla vieja cuando una edición une ambas raíces", async () => {
+    const fake = installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const staleSeed = seedEntryDocument([paragraph("Vieja")]);
+    const legacyDoc = createEntryYDocFromState(staleSeed.ydoc);
+    Y.applyUpdate(legacyDoc, seeded.ydoc);
+    const fragment = legacyDoc.getXmlFragment("document");
+    expect(fragment.length).toBe(2);
+    fragment.insert(1, [new Y.XmlElement("note")]);
+    const legacyUpdate = encodeYjsState(legacyDoc);
+    legacyDoc.destroy();
+    const decoded = Y.decodeUpdate(legacyUpdate);
+    expect(
+      decoded.structs.some(
+        (struct) =>
+          struct instanceof Y.Item &&
+          struct.origin !== null &&
+          struct.rightOrigin !== null &&
+          struct.origin.client !== struct.rightOrigin.client,
+      ),
+    ).toBe(true);
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 5 }]]),
+    );
+    fake.databases.set(
+      "lorebook-entry:entry-1:g0",
+      new Map([["1", legacyUpdate]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 5 }),
+    );
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 5,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await client.start();
+
+      const documentState = deriveEntryDocumentState(
+        client.getBundle().doc,
+      );
+      expect(documentState.plainText).toBe("Hola");
+      expect(documentState.blocks).toHaveLength(1);
+      expect(client.getBundle().doc.getXmlFragment("document").length).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("reconcilia los punteros al arrancar aunque no haya un reset", async () => {
+    const fake = installFakeIndexedDb();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 1 }]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 5 }),
+    );
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 5,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const firstClient = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await firstClient.start();
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c5",
+      ]);
+      expect(
+        fake.databases
+          .get("lorebook-collab-persistence-meta")
+          ?.get("entry-1"),
+      ).toEqual({ generation: 0, version: 5 });
+    } finally {
+      firstClient.stop();
+    }
+    await waitForDispose();
+
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+      setItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+    });
+    const reloadedClient = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await reloadedClient.start();
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c5",
+        "lorebook-entry:entry-1:g0:c5",
+      ]);
+    } finally {
+      reloadedClient.stop();
+    }
+  });
+
+  it("sigue arrancando si falla el filtrado de una caché histórica", async () => {
+    const fake = installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const legacyDoc = createEntryYDocFromState(seeded.ydoc);
+    legacyDoc.getMap("scratch").set("edit", "local");
+    const legacyUpdate = encodeYjsState(legacyDoc);
+    legacyDoc.destroy();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 5 }]]),
+    );
+    fake.databases.set(
+      "lorebook-entry:entry-1:g0",
+      new Map([["1", legacyUpdate]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 5 }),
+    );
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 5,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    yjsMockState.failNextDecodeUpdate = true;
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await client.start();
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c5",
+      ]);
+    } finally {
+      yjsMockState.failNextDecodeUpdate = false;
+      client.stop();
+    }
+  });
+
+  it("mantiene la caché durable y recupera ediciones tras cambiar de generación y abortar el puntero", async () => {
+    const fake = installFakeIndexedDb({ abortOnWrite: () => true });
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 1 }]]),
+    );
+    fake.databases.set("lorebook-entry:entry-1:g1:c2", new Map());
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+      setItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+    });
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 1,
+                update: [encodeBase64(encodeYjsState(seeded.doc))],
+                reset: true,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementation(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 1,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 1,
+    });
+    let editedUpdate: Uint8Array;
+
+    try {
+      await client.start();
+
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c1",
+        "lorebook-entry:entry-1:g1:c2",
+      ]);
+      expect(
+        fake.databases
+          .get("lorebook-collab-persistence-meta")
+          ?.get("entry-1"),
+      ).toEqual({ generation: 0, version: 1 });
+      client.getBundle().doc.getMap("scratch").set("edit", "after-reset");
+      editedUpdate = encodeYjsState(client.getBundle().doc);
+    } finally {
+      client.stop();
+    }
+    await waitForDispose();
+
+    fakePersistence.state.onSync = (persistence, name, doc) => {
+      if (name !== "lorebook-entry:entry-1:g1:c2") return;
+      Y.applyUpdate(doc as Y.Doc, editedUpdate, persistence);
+    };
+    const reloadedClient = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 2,
+      initialGeneration: 1,
+    });
+
+    try {
+      await reloadedClient.start();
+
+      expect(
+        reloadedClient.getBundle().doc.getMap("scratch").get("edit"),
+      ).toBe("after-reset");
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c1",
+        "lorebook-entry:entry-1:g1:c2",
+        "lorebook-entry:entry-1:g1:c2",
+      ]);
+      const request = parseRequest(fetchMock.mock.calls[1]);
+      expect(request.documents[0].generation).toBe(1);
+      expect(request.documents[0].update).toBeDefined();
+    } finally {
+      reloadedClient.stop();
+    }
+  });
+
+  it("recupera ediciones de una caché huérfana posterior al puntero", async () => {
+    const fake = installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const orphanDoc = createEntryYDocFromState(seeded.ydoc);
+    orphanDoc.getMap("scratch").set("edit", "from-orphan");
+    const orphanUpdate = encodeYjsState(orphanDoc);
+    orphanDoc.destroy();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 1 }]]),
+    );
+    fake.databases.set(
+      "lorebook-entry:entry-1:g0:c2",
+      new Map([["1", orphanUpdate]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 1 }),
+    );
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 1,
+    });
+
+    try {
+      await client.start();
+
+      expect(
+        client.getBundle().doc.getMap("scratch").get("edit"),
+      ).toBe("from-orphan");
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c1",
+      ]);
+      const request = parseRequest(fetchMock.mock.calls[0]);
+      expect(request.documents[0].update).toBeDefined();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("elige la caché de reset más reciente si falta el puntero", async () => {
+    const fake = installFakeIndexedDb();
+    fake.databases.set("lorebook-entry:entry-1:g0:c1", new Map());
+    fake.databases.set("lorebook-entry:entry-1:g0:c2", new Map());
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 2,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 2,
+    });
+
+    try {
+      await client.start();
+
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c2",
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("marca como pendientes las ediciones recuperadas de una caché reutilizada", async () => {
+    const fake = installFakeIndexedDb();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 1 }]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 1 }),
+    );
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const cachedDoc = createEntryYDocFromState(seeded.ydoc);
+    cachedDoc.getMap("scratch").set("edit", "from-reused-cache");
+    const cachedUpdate = encodeYjsState(cachedDoc);
+    cachedDoc.destroy();
+    fakePersistence.state.onSync = (persistence, name, doc) => {
+      if (name !== "lorebook-entry:entry-1:g0:c2") return;
+      Y.applyUpdate(doc as Y.Doc, cachedUpdate, persistence);
+    };
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 0,
+                update: [encodeBase64(encodeYjsState(seeded.doc))],
+                reset: true,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 1,
+    });
+
+    try {
+      await client.start();
+
+      expect(
+        client.getBundle().doc.getMap("scratch").get("edit"),
+      ).toBe("from-reused-cache");
+      expect(client.getSnapshot().status).toBe("pending");
+      expect(client.getSnapshot().hasPendingChanges).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      await client.flush();
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(client.getSnapshot().hasPendingChanges).toBe(false);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("no marca pendientes los borrados ya confirmados por el servidor", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    seeded.doc.getMap("scratch").set("edit", "confirmed");
+    seeded.doc.getMap("scratch").delete("edit");
+    const serverState = encodeYjsState(seeded.doc);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: serverState,
+      initialContent: [],
+      initialVersion: 1,
+    });
+    const statuses: string[] = [];
+    const unsubscribe = client.subscribe((snapshot) => {
+      statuses.push(snapshot.status);
+    });
+
+    try {
+      await client.start();
+
+      expect(statuses).not.toContain("pending");
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(client.getSnapshot().hasPendingChanges).toBe(false);
+    } finally {
+      unsubscribe();
+      client.stop();
+    }
+  });
+
+  it("marca pendientes las ediciones recuperadas que solo contienen un borrado", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    seeded.doc.getMap("scratch").set("edit", "confirmed");
+    const serverState = encodeYjsState(seeded.doc);
+    const cacheDoc = createEntryYDocFromState(serverState);
+    cacheDoc.getMap("scratch").delete("edit");
+    const deletionUpdate = Y.encodeStateAsUpdate(
+      cacheDoc,
+      Y.encodeStateVector(seeded.doc),
+    );
+    cacheDoc.destroy();
+    const decodedDeletion = Y.decodeUpdate(deletionUpdate);
+    expect(decodedDeletion.structs).toHaveLength(0);
+    expect(decodedDeletion.ds.clients.size).toBeGreaterThan(0);
+    fakePersistence.state.onSync = (persistence, _name, doc) => {
+      Y.applyUpdate(doc as Y.Doc, deletionUpdate, persistence);
+    };
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: serverState,
+      initialContent: [],
+      initialVersion: 1,
+    });
+    const statuses: string[] = [];
+    const unsubscribe = client.subscribe((snapshot) => {
+      statuses.push(snapshot.status);
+    });
+
+    try {
+      await client.start();
+
+      expect(statuses).toContain("pending");
+      expect(client.getBundle().doc.getMap("scratch").has("edit")).toBe(
+        false,
+      );
+      const request = parseRequest(fetchMock.mock.calls[0]);
+      expect(request.documents[0].update).toBeDefined();
+    } finally {
+      unsubscribe();
+      client.stop();
+    }
+  });
+
+  it("no inicia la persistencia del reset si el cliente se libera durante el guardado del puntero", async () => {
+    let releaseWrite!: () => void;
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    let notifyWriteStarted!: () => void;
+    const writeStarted = new Promise<void>((resolve) => {
+      notifyWriteStarted = resolve;
+    });
+    let holdWrites = false;
+    installFakeIndexedDb({
+      onReadWriteTransaction: () => {
+        if (!holdWrites) return undefined;
+        holdWrites = false;
+        notifyWriteStarted();
+        return writeGate;
+      },
+    });
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [encodeBase64(encodeYjsState(seeded.doc))],
+              reset: true,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const onDocumentReplaced = vi.fn();
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      onDocumentReplaced,
+    });
+    holdWrites = true;
+
+    const startPromise = client.start();
+    await writeStarted;
+    client.stop();
+    await waitForDispose();
+    releaseWrite();
+    await startPromise;
+
+    expect(onDocumentReplaced).not.toHaveBeenCalled();
+    expect(fakePersistence.state.names).toEqual([
+      "lorebook-entry:entry-1:g0",
+    ]);
+  });
+
+  it("reconcilia ambos punteros cuando IndexedDB está atrasado", async () => {
+    const fake = installFakeIndexedDb();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 1 }]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 5 }),
+    );
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [encodeBase64(encodeYjsState(seeded.doc))],
+                reset: true,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 5,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const firstClient = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await firstClient.start();
+      expect(
+        fake.databases
+          .get("lorebook-collab-persistence-meta")
+          ?.get("entry-1"),
+      ).toEqual({ generation: 0, version: 5 });
+    } finally {
+      firstClient.stop();
+    }
+    await waitForDispose();
+
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+      setItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+    });
+    const reloadedClient = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await reloadedClient.start();
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c5",
+        "lorebook-entry:entry-1:g0:c5",
+        "lorebook-entry:entry-1:g0:c5",
+      ]);
+    } finally {
+      reloadedClient.stop();
+    }
+  });
+
+  it("ignora un registro durable corrupto y sigue sincronizando", async () => {
+    const fake = installFakeIndexedDb();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: "bad", version: 1 }]]),
+    );
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0",
+      ]);
     } finally {
       client.stop();
     }

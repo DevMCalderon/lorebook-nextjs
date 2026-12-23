@@ -205,6 +205,7 @@ describe("synchronizeEntry", () => {
     });
     expect(stored.ydoc).not.toBeNull();
     expect(stored.docVersion).toBe(1);
+    expect(stored.docGeneration).toBe(0);
     expect(stored.plainText).toBe("# Title");
     expect(getBlockText(stored.content as Block[])).toBe("# Title");
   });
@@ -231,6 +232,7 @@ describe("synchronizeEntry", () => {
       userAgent: "Chrome/120.0",
     });
     expect(firstResponse.documents[0].reset).toBe(true);
+    expect(firstResponse.documents[0].generation).toBe(0);
 
     const secondSeed = [paragraph("Segunda")];
     const secondDoc = seedEntryDocument(secondSeed).doc;
@@ -249,6 +251,7 @@ describe("synchronizeEntry", () => {
     });
 
     expect(secondResponse.documents[0].reset).toBe(true);
+    expect(secondResponse.documents[0].generation).toBe(0);
     const returnedDoc = createEntryYDocFromState(
       decodeUpdatePayload(secondResponse.documents[0].update ?? []),
     );
