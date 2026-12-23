@@ -1,6 +1,6 @@
 // Conecta la sesión de colaboración (Y.Doc, IndexedDB y polling) con React y
 // expone el documento activo, su estado de sincronización y helpers de flush.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Block } from "@blocknote/core";
 import type { Awareness } from "y-protocols/awareness";
 import type * as Y from "yjs";
@@ -106,11 +106,15 @@ export function useCollaborativeEntry({
   const [snapshot, setSnapshot] = useState<CollaborationSnapshot | null>(() =>
     client ? client.getSnapshot() : null,
   );
+  const snapshotRef = useRef<CollaborationSnapshot | null>(snapshot);
 
   useEffect(() => {
     if (!client) return;
 
-    const unsubscribe = client.subscribe(setSnapshot);
+    const unsubscribe = client.subscribe((nextSnapshot) => {
+      snapshotRef.current = nextSnapshot;
+      setSnapshot(nextSnapshot);
+    });
     void client.start();
     return () => {
       unsubscribe();
@@ -140,6 +144,10 @@ export function useCollaborativeEntry({
   return {
     collaboration,
     snapshot,
+    getLatestSnapshot: () => snapshotRef.current,
+    confirmServerEntryName: (entryName: string) => {
+      client?.confirmServerEntryName(entryName);
+    },
     flush: async () => {
       await client?.flush();
     },

@@ -7,6 +7,7 @@ import {
   deleteEntry,
   getEntries,
   getEntry,
+  getEntryTitle,
   searchEntriesByContent,
   setEntryParent,
   updateEntry,
@@ -104,6 +105,7 @@ describe("entry ownership", () => {
     expect(entries.map((entry) => entry.id)).not.toContain(entryBId);
 
     await expect(getEntry(entryBId)).resolves.toBeNull();
+    await expect(getEntryTitle(entryBId)).resolves.toBeNull();
     await expect(searchEntriesByContent("private text")).resolves.toEqual({
       matches: [],
       hasMore: false,

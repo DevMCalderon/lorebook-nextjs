@@ -62,6 +62,17 @@ export async function getEntry(id: string) {
   });
 }
 
+// Trae solo el título actual para reconciliarlo tras un guardado local sin
+// recargar el contenido completo de la ficha.
+export async function getEntryTitle(id: string): Promise<string | null> {
+  const userId = await requireUserId();
+  const entry = await prisma.entry.findFirst({
+    where: { id: entryIdSchema.parse(id), userId, deletedAt: null },
+    select: { name: true },
+  });
+  return entry?.name ?? null;
+}
+
 type ContentSearchRow = {
   id: string;
   name: string;

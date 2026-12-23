@@ -53,6 +53,7 @@ export type CollaborationSnapshot = {
   version: number;
   generation: number;
   serverEntryName: string;
+  serverEntryNameRevision: number;
   peers: PresencePeer[];
   hasPendingChanges: boolean;
   initialSyncComplete: boolean;
@@ -651,6 +652,9 @@ export class EntryCollaborationClient {
 
   private version: number;
   private generation: number;
+  private serverEntryNameRevision = 0;
+  private syncRequestSerial = 0;
+  private ignoredEntryNameSyncRequestSerial = -1;
   private seedBlocks: Block[] | null;
   private ackedStateVector: Uint8Array | null;
   private dirty = false;
@@ -730,6 +734,7 @@ export class EntryCollaborationClient {
       version: this.version,
       generation: this.generation,
       serverEntryName: options.initialName,
+      serverEntryNameRevision: 0,
       peers: [],
       hasPendingChanges: false,
       initialSyncComplete: false,
@@ -756,6 +761,18 @@ export class EntryCollaborationClient {
 
   getSnapshot(): CollaborationSnapshot {
     return this.snapshot;
+  }
+
+  // Publica un título leído directamente tras un guardado local y descarta
+  // los sondeos que ya estaban en vuelo, que pudieron leer el valor anterior.
+  confirmServerEntryName(entryName: string): void {
+    if (this.disposed) return;
+    this.ignoredEntryNameSyncRequestSerial = this.syncRequestSerial;
+    this.serverEntryNameRevision += 1;
+    this.setSnapshot({
+      serverEntryName: entryName,
+      serverEntryNameRevision: this.serverEntryNameRevision,
+    });
   }
 
   subscribe(listener: (snapshot: CollaborationSnapshot) => void): () => void {
@@ -1148,6 +1165,7 @@ export class EntryCollaborationClient {
     }
 
     let response: SyncResponse;
+    const syncRequestSerial = ++this.syncRequestSerial;
     try {
       const request = this.buildRequest();
       const result = await fetch(
@@ -1204,8 +1222,15 @@ export class EntryCollaborationClient {
 
     this.seedBlocks = null;
 
-    if (response.entryName !== undefined) {
-      this.setSnapshot({ serverEntryName: response.entryName });
+    if (
+      response.entryName !== undefined &&
+      syncRequestSerial > this.ignoredEntryNameSyncRequestSerial
+    ) {
+      this.serverEntryNameRevision += 1;
+      this.setSnapshot({
+        serverEntryName: response.entryName,
+        serverEntryNameRevision: this.serverEntryNameRevision,
+      });
     }
 
     try {

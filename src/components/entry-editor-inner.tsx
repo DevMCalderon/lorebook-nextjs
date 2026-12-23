@@ -17,6 +17,7 @@ import { createNewSectionBlocks } from "@/components/blocknote/new-section-block
 import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";
 import {
   createEntry,
+  getEntryTitle,
   setEntryParent,
   updateEntry,
   updateEntryTitle,
@@ -175,10 +176,16 @@ export function EntryEditorInner({
   // nuevo; si el usuario está escribiendo o guardando, esperamos a que termine.
   const lastServerEntryNameRef = useRef(initialName ?? "");
   const pendingRemoteEntryNameRef = useRef<string | null>(null);
+  const pendingRemoteEntryNameRevisionRef = useRef(-1);
+  const processedServerEntryNameRevisionRef = useRef(0);
+  const localEntryNameRevisionRef = useRef(0);
+  const awaitingTitleReconciliationRef = useRef(false);
 
   const {
     collaboration,
     snapshot: collaborationSnapshot,
+    getLatestSnapshot,
+    confirmServerEntryName,
     flush: flushCollaboration,
     retry: retryCollaboration,
   } = useCollaborativeEntry({
@@ -204,10 +211,50 @@ export function EntryEditorInner({
   const performSave = useCallback(async () => {
     const content = contentRef.current;
     const currentName = nameRef.current; // <- lee siempre el valor más reciente
+    const localNameRevision = localEntryNameRevisionRef.current;
 
     if (currentIdRef.current) {
       if (entryId) {
-        await updateEntryTitle(currentIdRef.current, currentName);
+        const savedEntryId = currentIdRef.current;
+        await updateEntryTitle(savedEntryId, currentName);
+
+        // Cualquier título remoto observado hasta aquí pudo leerse antes de
+        // esta escritura; la lectura fresca decide qué quedó en el servidor.
+        const confirmationRevision =
+          getLatestSnapshot()?.serverEntryNameRevision ?? 0;
+        if (
+          pendingRemoteEntryNameRevisionRef.current <= confirmationRevision
+        ) {
+          pendingRemoteEntryNameRef.current = null;
+          pendingRemoteEntryNameRevisionRef.current = -1;
+        }
+
+        const readStartRevision =
+          getLatestSnapshot()?.serverEntryNameRevision ?? 0;
+        try {
+          // El orden de llegada de las respuestas no ordena las escrituras:
+          // una lectura fresca confirma qué título quedó realmente en el
+          // servidor y lo deja pendiente aunque el sondeo ya lo hubiera visto.
+          const latestEntryName = await getEntryTitle(savedEntryId);
+          const currentRevision =
+            getLatestSnapshot()?.serverEntryNameRevision ?? 0;
+          if (localEntryNameRevisionRef.current === localNameRevision) {
+            if (currentRevision !== readStartRevision) {
+              awaitingTitleReconciliationRef.current = true;
+            } else if (latestEntryName !== null) {
+              // La confirmación es un título nuevo aunque coincida con el
+              // último sondeo; fuerza su aplicación al terminar el guardado.
+              awaitingTitleReconciliationRef.current = true;
+              confirmServerEntryName(latestEntryName);
+            }
+          }
+        } catch {
+          // El guardado ya quedó confirmado; no reutilizamos pendientes
+          // ambiguos y el próximo sondeo reconciliará el título.
+          if (localEntryNameRevisionRef.current === localNameRevision) {
+            awaitingTitleReconciliationRef.current = true;
+          }
+        }
       } else {
         // La ficha nació en esta pantalla y su editor colaborativo todavía no
         // existe (aparece al remontar en /entries/[id]): sin canal Yjs, lo
@@ -215,9 +262,6 @@ export function EntryEditorInner({
         // completo.
         await updateEntry(currentIdRef.current, currentName, content);
       }
-      // Un cambio remoto que llegó mientras guardábamos ya quedó superado por
-      // este last-write-wins; la siguiente respuesta del servidor manda.
-      pendingRemoteEntryNameRef.current = null;
       if (isMountedRef.current) setSaveError(null);
     } else {
       const newId = await createEntry(
@@ -238,7 +282,7 @@ export function EntryEditorInner({
         }
       }
     }
-  }, [entryId, router]);
+  }, [entryId, getLatestSnapshot, confirmServerEntryName, router]);
 
   const {
     status: localSaveStatus,
@@ -283,21 +327,45 @@ export function EntryEditorInner({
   // Sincroniza el título cuando otra pestaña lo cambia. Es last-write-wins:
   // nunca pisamos lo que el usuario está escribiendo en ese momento.
   const serverEntryName = collaborationSnapshot?.serverEntryName;
+  const serverEntryNameRevision =
+    collaborationSnapshot?.serverEntryNameRevision ?? 0;
   useEffect(() => {
     if (!entryId || serverEntryName === undefined) return;
-    if (serverEntryName === lastServerEntryNameRef.current) return;
+    if (
+      serverEntryNameRevision <= processedServerEntryNameRevisionRef.current
+    ) {
+      return;
+    }
+    processedServerEntryNameRevisionRef.current = serverEntryNameRevision;
+
+    const shouldForceReconcile = awaitingTitleReconciliationRef.current;
+    awaitingTitleReconciliationRef.current = false;
+    if (
+      !shouldForceReconcile &&
+      serverEntryName === lastServerEntryNameRef.current
+    ) {
+      return;
+    }
 
     lastServerEntryNameRef.current = serverEntryName;
     if (isTitleFocused || hasPendingSave(localSaveStatus)) {
       pendingRemoteEntryNameRef.current = serverEntryName;
+      pendingRemoteEntryNameRevisionRef.current = serverEntryNameRevision;
       return;
     }
 
     pendingRemoteEntryNameRef.current = null;
+    pendingRemoteEntryNameRevisionRef.current = -1;
     if (nameRef.current === serverEntryName) return;
     nameRef.current = serverEntryName;
     setName(serverEntryName);
-  }, [entryId, serverEntryName, isTitleFocused, localSaveStatus]);
+  }, [
+    entryId,
+    serverEntryName,
+    serverEntryNameRevision,
+    isTitleFocused,
+    localSaveStatus,
+  ]);
 
   useEffect(() => {
     if (!entryId || isTitleFocused || hasPendingSave(localSaveStatus)) return;
@@ -305,6 +373,7 @@ export function EntryEditorInner({
     const pendingName = pendingRemoteEntryNameRef.current;
     if (pendingName === null) return;
     pendingRemoteEntryNameRef.current = null;
+    pendingRemoteEntryNameRevisionRef.current = -1;
     if (nameRef.current === pendingName) return;
 
     nameRef.current = pendingName;
@@ -355,7 +424,10 @@ export function EntryEditorInner({
 
   function handleNameChange(e: React.ChangeEvent<HTMLInputElement>) {
     const value = e.target.value;
+    localEntryNameRevisionRef.current += 1;
     pendingRemoteEntryNameRef.current = null;
+    pendingRemoteEntryNameRevisionRef.current = -1;
+    awaitingTitleReconciliationRef.current = false;
     setName(value); // actualiza lo que se VE en pantalla
     nameRef.current = value; // actualiza lo que se GUARDA (al instante, sin esperar)
     setSaveError(null);

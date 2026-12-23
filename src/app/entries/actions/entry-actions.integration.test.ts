@@ -8,7 +8,13 @@ import {
   DOCUMENT_TOO_LARGE_MESSAGE,
   MAX_SYNC_UPDATE_BYTES,
 } from "@/lib/collaboration/protocol";
-import { createEntry, deleteEntry, updateEntry, updateEntryTitle } from "./entry-actions";
+import {
+  createEntry,
+  deleteEntry,
+  getEntryTitle,
+  updateEntry,
+  updateEntryTitle,
+} from "./entry-actions";
 import type { Block } from "@blocknote/core";
 
 const { authState, revalidatePathMock } = vi.hoisted(() => ({
@@ -134,6 +140,18 @@ describe("deleteEntry", () => {
     } finally {
       updateManySpy.mockRestore();
     }
+  });
+});
+
+describe("getEntryTitle", () => {
+  it("returns the latest title and null once the entry is deleted", async () => {
+    const entryId = await createEntry("Before lookup", []);
+
+    await updateEntryTitle(entryId, "After lookup");
+    await expect(getEntryTitle(entryId)).resolves.toBe("After lookup");
+
+    await deleteEntry(entryId);
+    await expect(getEntryTitle(entryId)).resolves.toBeNull();
   });
 });
 

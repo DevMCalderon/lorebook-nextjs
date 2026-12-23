@@ -315,6 +315,7 @@ describe("EntryCollaborationClient", () => {
     try {
       await client.start();
       expect(client.getSnapshot().status).toBe("synced");
+      expect(client.getSnapshot().serverEntryNameRevision).toBe(1);
 
       const firstRequest = parseRequest(fetchMock.mock.calls[0]);
       expect(firstRequest.documents[0].update).toBeDefined();
@@ -330,6 +331,79 @@ describe("EntryCollaborationClient", () => {
         decodeUpdatePayload(secondRequest.documents[0].update!).length,
       ).toBeLessThan(16);
       expect(client.getSnapshot().status).toBe("synced");
+      expect(client.getSnapshot().serverEntryNameRevision).toBe(2);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("descarta el título de un sondeo en vuelo al confirmar una lectura fresca", async () => {
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const serverState = encodeBase64(encodeYjsState(seeded.doc));
+    let resolveFirstFetch!: (response: Response) => void;
+    let firstFetchStarted = false;
+    const fetchMock = vi.fn().mockImplementation(() => {
+      if (!firstFetchStarted) {
+        firstFetchStarted = true;
+        return new Promise<Response>((resolve) => {
+          resolveFirstFetch = resolve;
+        });
+      }
+      return Promise.resolve(
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [serverState],
+              },
+            ],
+            entryName: "Later",
+          }),
+        ),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      const startPromise = client.start();
+      while (fetchMock.mock.calls.length === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+
+      client.confirmServerEntryName("Confirmed");
+      expect(client.getSnapshot().serverEntryName).toBe("Confirmed");
+      expect(client.getSnapshot().serverEntryNameRevision).toBe(1);
+
+      resolveFirstFetch(
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [serverState],
+              },
+            ],
+            entryName: "Stale",
+          }),
+        ),
+      );
+      await startPromise;
+      expect(client.getSnapshot().serverEntryName).toBe("Confirmed");
+      expect(client.getSnapshot().serverEntryNameRevision).toBe(1);
+
+      await client.retry();
+      expect(client.getSnapshot().serverEntryName).toBe("Later");
+      expect(client.getSnapshot().serverEntryNameRevision).toBe(2);
     } finally {
       client.stop();
     }
