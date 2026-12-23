@@ -1,6 +1,7 @@
 "use server";
 
 import { getDescendantIds, type EntryListItem } from "@/lib/entry-tree";
+import { MAX_ENTRY_TITLE_LENGTH } from "@/lib/entry-title";
 import {
   buildSnippet,
   CONTENT_SEARCH_LIMIT,
@@ -28,7 +29,7 @@ export type EntryContentMatch = {
 };
 
 const entryIdSchema = z.string().min(1);
-const entryTitleSchema = z.string().max(500);
+const entryTitleSchema = z.string().max(MAX_ENTRY_TITLE_LENGTH);
 const contentSearchTermSchema = z.string().trim().min(1).max(100);
 
 // Todas las consultas internas reciben el userId ya resuelto para no repetir
@@ -143,6 +144,7 @@ export async function createEntry(
   parentId?: string | null,
 ) {
   const userId = await requireUserId();
+  const parsedName = entryTitleSchema.parse(name);
   const seeded = seedEntryDocument(content);
   assertUpdateWithinLimit(seeded.ydoc);
   const resolvedParentId = parentId || null;
@@ -160,7 +162,7 @@ export async function createEntry(
   const entry = await prisma.entry.create({
     data: {
       userId,
-      name: name || "Untitled",
+      name: parsedName || "Untitled",
       type: "character",
       content: seeded.blocks as object,
       plainText: seeded.plainText,
@@ -179,6 +181,7 @@ export async function createEntry(
 // nuevo estado en vez de mezclarlo con ramas Yjs antiguas.
 export async function updateEntry(id: string, name: string, content: Block[]) {
   const userId = await requireUserId();
+  const parsedName = entryTitleSchema.parse(name);
   const seeded = seedEntryDocument(content);
   assertUpdateWithinLimit(seeded.ydoc);
 
@@ -200,7 +203,7 @@ export async function updateEntry(id: string, name: string, content: Block[]) {
   await prisma.entry.updateMany({
     where: { id, userId, deletedAt: null },
     data: {
-      name: name || "Untitled",
+      name: parsedName || "Untitled",
       content: seeded.blocks as object,
       plainText: seeded.plainText,
       ydoc: seeded.ydoc,

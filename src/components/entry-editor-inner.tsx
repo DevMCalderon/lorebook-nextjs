@@ -43,6 +43,11 @@ import { useCollaborativeEntry } from "@/hooks/use-collaborative-entry";
 import { useDebouncedSave, type SaveStatus } from "@/hooks/use-debounced-save";
 import { useSectionHeadingLevel } from "@/hooks/use-section-heading-level";
 import type { CollaborationStatus } from "@/lib/collaboration/client-session";
+import {
+  ENTRY_TITLE_TOO_LONG_MESSAGE,
+  MAX_ENTRY_TITLE_LENGTH,
+  isEntryTitleWithinLimit,
+} from "@/lib/entry-title";
 import type { EntryListItem } from "@/lib/entry-tree";
 import type { SectionHeadingLevel } from "@/lib/section-heading-levels";
 import { hasPendingSave } from "@/lib/save-status";
@@ -86,6 +91,8 @@ type Props = {
 
 const DOUBLE_TAP_DELAY_MS = 300;
 const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)"; // breakpoint lg de Tailwind
+
+class EntryTitleValidationError extends Error {}
 
 function combineSaveStatus(
   localStatus: SaveStatus,
@@ -211,6 +218,10 @@ export function EntryEditorInner({
   const performSave = useCallback(async () => {
     const content = contentRef.current;
     const currentName = nameRef.current; // <- lee siempre el valor más reciente
+    if (!isEntryTitleWithinLimit(currentName)) {
+      setSaveError(ENTRY_TITLE_TOO_LONG_MESSAGE);
+      throw new EntryTitleValidationError();
+    }
     const localNameRevision = localEntryNameRevisionRef.current;
 
     if (currentIdRef.current) {
@@ -289,7 +300,8 @@ export function EntryEditorInner({
     scheduleSave,
     flush: flushLocalSave,
   } = useDebouncedSave(performSave, {
-    onError: () => {
+    onError: (error) => {
+      if (error instanceof EntryTitleValidationError) return;
       setSaveError("Could not save your changes. Please try again.");
     },
   });
@@ -395,7 +407,9 @@ export function EntryEditorInner({
   const initialSeedFailed =
     waitingForInitialSeed &&
     (collaborationStatus === "error" || collaborationStatus === "offline");
+  const isTitleTooLong = !isEntryTitleWithinLimit(name);
   const displayedSaveError =
+    (isTitleTooLong ? ENTRY_TITLE_TOO_LONG_MESSAGE : null) ??
     saveError ??
     (!waitingForInitialSeed && collaborationStatus === "error"
       ? (collaborationSnapshot?.error ?? "Could not sync")
@@ -433,6 +447,7 @@ export function EntryEditorInner({
     setName(value); // actualiza lo que se VE en pantalla
     nameRef.current = value; // actualiza lo que se GUARDA (al instante, sin esperar)
     setSaveError(null);
+    if (!isEntryTitleWithinLimit(value)) return;
     scheduleSave();
   }
 
@@ -571,6 +586,8 @@ export function EntryEditorInner({
               onFocus={() => setIsTitleFocused(true)}
               onBlur={() => setIsTitleFocused(false)}
               readOnly={!isEditing}
+              maxLength={MAX_ENTRY_TITLE_LENGTH}
+              aria-invalid={isTitleTooLong || undefined}
               placeholder="Untitled"
               title="Document title"
               className="text-lg! md:text-xl! font-semibold focus-visible:border-none focus-visible:ring-1 border-[0.5] border-transparent hover:border hover:border-border text-ellipsis w-30 max-w-full min-w-0 md:w-auto md:max-w-96 md:field-sizing-content text-foreground/70 placeholder:text-foreground/40 bg-input/20!"

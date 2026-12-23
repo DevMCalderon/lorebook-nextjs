@@ -263,6 +263,53 @@ test("entry saves before navigating from the navbar", async ({ page }) => {
   }
 });
 
+test("entry title enforces the 100 character limit and flags legacy long titles", async ({
+  page,
+}) => {
+  const legacyTitle = "a".repeat(101);
+  const entryId = await createEntryFixture(legacyTitle);
+  const nearLimitTitle = "c".repeat(99);
+  const finalTitle = "b".repeat(100);
+
+  try {
+    await page.goto(`/entries/${entryId}`);
+
+    const nameInput = page.locator('input[title="Document title"]');
+    const titleAlert = page
+      .getByRole("alert")
+      .filter({ hasText: "Title must be 100 characters or fewer." });
+    await expect(nameInput).toHaveValue(legacyTitle);
+    await expect(nameInput).toHaveAttribute("maxlength", "100");
+    await expect(titleAlert).toBeVisible();
+
+    await nameInput.fill(nearLimitTitle);
+    await nameInput.press("End");
+    await page.keyboard.type("xy");
+    await expect(nameInput).toHaveValue(`${nearLimitTitle}x`);
+
+    await nameInput.fill(finalTitle);
+    await expect(titleAlert).toHaveCount(0);
+    await expect(page.locator('[data-save-status="saved"]')).toBeVisible({
+      timeout: 10_000,
+    });
+
+    await expect
+      .poll(
+        async () => {
+          const entryResult = await database?.query(
+            `SELECT "name" FROM "Entry" WHERE "id" = $1`,
+            [entryId],
+          );
+          return entryResult?.rows[0]?.name ?? null;
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(finalTitle);
+  } finally {
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+  }
+});
+
 test("a new entry is created before navigating away", async ({ page }) => {
   const entryName = `E2E guard new entry ${Date.now()}`;
 

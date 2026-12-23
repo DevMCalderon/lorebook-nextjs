@@ -15,6 +15,7 @@ import {
   updateEntry,
   updateEntryTitle,
 } from "./entry-actions";
+import { MAX_ENTRY_TITLE_LENGTH } from "@/lib/entry-title";
 import type { Block } from "@blocknote/core";
 
 const { authState, revalidatePathMock } = vi.hoisted(() => ({
@@ -165,6 +166,70 @@ describe("updateEntry", () => {
     const entry = await prisma.entry.findUnique({ where: { id: entryId } });
     expect(entry?.name).toBe("After update");
     expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("entry title length", () => {
+  const maxLengthTitle = "a".repeat(MAX_ENTRY_TITLE_LENGTH);
+  const tooLongTitle = "a".repeat(MAX_ENTRY_TITLE_LENGTH + 1);
+
+  it("createEntry accepts the limit and rejects longer titles without creating rows", async () => {
+    const entryId = await createEntry(maxLengthTitle, []);
+    const created = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    expect(created.name).toBe(maxLengthTitle);
+
+    const countBefore = await prisma.entry.count({ where: { userId } });
+    await expect(createEntry(tooLongTitle, [])).rejects.toThrow();
+    await expect(prisma.entry.count({ where: { userId } })).resolves.toBe(
+      countBefore,
+    );
+  });
+
+  it("updateEntry rejects longer titles without changing the entry", async () => {
+    const entryId = await createEntry("Before title limit", []);
+    const before = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+
+    await expect(updateEntry(entryId, tooLongTitle, [])).rejects.toThrow();
+    const unchanged = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    expect(unchanged.name).toBe(before.name);
+    expect(unchanged.ydoc).toEqual(before.ydoc);
+    expect(unchanged.docVersion).toBe(before.docVersion);
+
+    await updateEntry(entryId, maxLengthTitle, []);
+    const updated = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    expect(updated.name).toBe(maxLengthTitle);
+  });
+
+  it("updateEntryTitle enforces the limit and preserves the previous title", async () => {
+    const entryId = await createEntry("Before title update limit", []);
+
+    await updateEntryTitle(entryId, maxLengthTitle);
+    await expect(updateEntryTitle(entryId, tooLongTitle)).rejects.toThrow();
+    await expect(getEntryTitle(entryId)).resolves.toBe(maxLengthTitle);
+  });
+
+  it("keeps a legacy oversized title until it is shortened within the limit", async () => {
+    const entryId = await createEntry("Legacy title seed", []);
+    const legacyTitle = "l".repeat(MAX_ENTRY_TITLE_LENGTH + 20);
+    await prisma.entry.update({
+      where: { id: entryId },
+      data: { name: legacyTitle },
+    });
+
+    await expect(updateEntryTitle(entryId, legacyTitle)).rejects.toThrow();
+    await expect(getEntryTitle(entryId)).resolves.toBe(legacyTitle);
+
+    const shortenedTitle = legacyTitle.slice(0, MAX_ENTRY_TITLE_LENGTH);
+    await updateEntryTitle(entryId, shortenedTitle);
+    await expect(getEntryTitle(entryId)).resolves.toBe(shortenedTitle);
   });
 });
 
