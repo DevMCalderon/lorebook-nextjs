@@ -216,6 +216,29 @@ describe("entry title length", () => {
     await expect(getEntryTitle(entryId)).resolves.toBe(maxLengthTitle);
   });
 
+  it("counts Unicode code points instead of UTF-16 code units", async () => {
+    const astralLimitTitle = "𠀀".repeat(MAX_ENTRY_TITLE_LENGTH);
+    const astralTooLongTitle = "𠀀".repeat(MAX_ENTRY_TITLE_LENGTH + 1);
+
+    const entryId = await createEntry(astralLimitTitle, []);
+    const created = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    expect(created.name).toBe(astralLimitTitle);
+
+    await expect(
+      updateEntry(entryId, astralTooLongTitle, []),
+    ).rejects.toThrow();
+    await expect(
+      updateEntryTitle(entryId, astralTooLongTitle),
+    ).rejects.toThrow();
+    await expect(getEntryTitle(entryId)).resolves.toBe(astralLimitTitle);
+
+    await updateEntry(entryId, astralLimitTitle, []);
+    await updateEntryTitle(entryId, astralLimitTitle);
+    await expect(getEntryTitle(entryId)).resolves.toBe(astralLimitTitle);
+  });
+
   it("keeps a legacy oversized title until it is shortened within the limit", async () => {
     const entryId = await createEntry("Legacy title seed", []);
     const legacyTitle = "l".repeat(MAX_ENTRY_TITLE_LENGTH + 20);

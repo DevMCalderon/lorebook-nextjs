@@ -45,7 +45,6 @@ import { useSectionHeadingLevel } from "@/hooks/use-section-heading-level";
 import type { CollaborationStatus } from "@/lib/collaboration/client-session";
 import {
   ENTRY_TITLE_TOO_LONG_MESSAGE,
-  MAX_ENTRY_TITLE_LENGTH,
   isEntryTitleWithinLimit,
 } from "@/lib/entry-title";
 import type { EntryListItem } from "@/lib/entry-tree";
@@ -586,7 +585,6 @@ export function EntryEditorInner({
               onFocus={() => setIsTitleFocused(true)}
               onBlur={() => setIsTitleFocused(false)}
               readOnly={!isEditing}
-              maxLength={MAX_ENTRY_TITLE_LENGTH}
               aria-invalid={isTitleTooLong || undefined}
               placeholder="Untitled"
               title="Document title"

@@ -25,4 +25,13 @@ describe("entry title contract", () => {
       false,
     );
   });
+
+  it("counts non-BMP characters as one character each", () => {
+    expect(
+      isEntryTitleWithinLimit("\u{20000}".repeat(TITLE_MAX_LENGTH)),
+    ).toBe(true);
+    expect(
+      isEntryTitleWithinLimit("\u{20000}".repeat(TITLE_MAX_LENGTH + 1)),
+    ).toBe(false);
+  });
 });

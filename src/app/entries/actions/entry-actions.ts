@@ -1,7 +1,10 @@
 "use server";
 
 import { getDescendantIds, type EntryListItem } from "@/lib/entry-tree";
-import { MAX_ENTRY_TITLE_LENGTH } from "@/lib/entry-title";
+import {
+  ENTRY_TITLE_TOO_LONG_MESSAGE,
+  isEntryTitleWithinLimit,
+} from "@/lib/entry-title";
 import {
   buildSnippet,
   CONTENT_SEARCH_LIMIT,
@@ -29,7 +32,9 @@ export type EntryContentMatch = {
 };
 
 const entryIdSchema = z.string().min(1);
-const entryTitleSchema = z.string().max(MAX_ENTRY_TITLE_LENGTH);
+const entryTitleSchema = z.string().refine(isEntryTitleWithinLimit, {
+  message: ENTRY_TITLE_TOO_LONG_MESSAGE,
+});
 const contentSearchTermSchema = z.string().trim().min(1).max(100);
 
 // Todas las consultas internas reciben el userId ya resuelto para no repetir

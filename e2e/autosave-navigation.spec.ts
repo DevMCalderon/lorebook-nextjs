@@ -269,7 +269,8 @@ test("entry title enforces the 100 character limit and flags legacy long titles"
   const legacyTitle = "a".repeat(101);
   const entryId = await createEntryFixture(legacyTitle);
   const nearLimitTitle = "c".repeat(99);
-  const finalTitle = "b".repeat(100);
+  const astralTooLongTitle = "𠀀".repeat(101);
+  const finalTitle = "𠀀".repeat(100);
 
   try {
     await page.goto(`/entries/${entryId}`);
@@ -279,13 +280,17 @@ test("entry title enforces the 100 character limit and flags legacy long titles"
       .getByRole("alert")
       .filter({ hasText: "Title must be 100 characters or fewer." });
     await expect(nameInput).toHaveValue(legacyTitle);
-    await expect(nameInput).toHaveAttribute("maxlength", "100");
+    await expect(nameInput).not.toHaveAttribute("maxlength");
     await expect(titleAlert).toBeVisible();
 
     await nameInput.fill(nearLimitTitle);
     await nameInput.press("End");
     await page.keyboard.type("xy");
-    await expect(nameInput).toHaveValue(`${nearLimitTitle}x`);
+    await expect(nameInput).toHaveValue(`${nearLimitTitle}xy`);
+    await expect(titleAlert).toBeVisible();
+
+    await nameInput.fill(astralTooLongTitle);
+    await expect(titleAlert).toBeVisible();
 
     await nameInput.fill(finalTitle);
     await expect(titleAlert).toHaveCount(0);
