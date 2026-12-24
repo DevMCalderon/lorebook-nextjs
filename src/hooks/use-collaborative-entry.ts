@@ -1,6 +1,7 @@
 // Conecta la sesión de colaboración (Y.Doc, IndexedDB y polling) con React y
 // expone el documento activo, su estado de sincronización y helpers de flush.
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Block } from "@blocknote/core";
 import type { Awareness } from "y-protocols/awareness";
 import type * as Y from "yjs";
@@ -98,7 +99,10 @@ export function useCollaborativeEntry({
       identity,
       pollIntervalMs,
       onDocumentReplaced: (bundle) => {
-        setReplacementBundle(bundle);
+        // El editor debe montarse sobre el documento nuevo antes de que el
+        // reemplazo espere la persistencia; así no puede editar el documento
+        // anterior, cuyo manejador ya fue desconectado.
+        flushSync(() => setReplacementBundle(bundle));
       },
     });
   });

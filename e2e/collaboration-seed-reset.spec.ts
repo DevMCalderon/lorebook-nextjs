@@ -15,6 +15,8 @@ const staleResetEntryId = randomUUID();
 const staleResetEntryName = `E2E stale reset ${Date.now()}`;
 const legacyEditEntryId = randomUUID();
 const legacyEditEntryName = `E2E legacy edit ${Date.now()}`;
+const replacementEditEntryId = randomUUID();
+const replacementEditEntryName = `E2E replacement edit ${Date.now()}`;
 const initialText = "Base semilla";
 
 const initialContent = [
@@ -43,6 +45,87 @@ function createSyncGate() {
     notifyRequested = resolve;
   });
   return { released, release, requested, notifyRequested };
+}
+
+type MetaDbGateWindow = Window & {
+  __lorebookHoldMetaDbOpen?: boolean;
+  __lorebookMetaDbOpenPending?: boolean;
+  __lorebookReleaseMetaDbOpen?: (() => void) | null;
+};
+
+// Retiene la apertura del puntero durable para pausar el reemplazo después de
+// entregar el documento nuevo a React y antes de conectar su persistencia.
+async function installMetaDbOpenGate(page: Page) {
+  await page.addInitScript(() => {
+    const originalOpen = IDBFactory.prototype.open;
+    const testWindow = window as unknown as MetaDbGateWindow;
+    testWindow.__lorebookHoldMetaDbOpen = false;
+    testWindow.__lorebookMetaDbOpenPending = false;
+    testWindow.__lorebookReleaseMetaDbOpen = null;
+    IDBFactory.prototype.open = function open(name: string, version?: number) {
+      if (
+        name === "lorebook-collab-persistence-meta" &&
+        testWindow.__lorebookHoldMetaDbOpen
+      ) {
+        testWindow.__lorebookHoldMetaDbOpen = false;
+        testWindow.__lorebookMetaDbOpenPending = true;
+        const fakeRequest = {
+          result: null as IDBDatabase | null,
+          error: null as DOMException | null,
+          onupgradeneeded: null as
+            | ((event: IDBVersionChangeEvent) => void)
+            | null,
+          onsuccess: null as ((event: Event) => void) | null,
+          onerror: null as ((event: Event) => void) | null,
+          onblocked: null as ((event: Event) => void) | null,
+        };
+        testWindow.__lorebookReleaseMetaDbOpen = () => {
+          const realRequest =
+            version === undefined
+              ? originalOpen.call(this, name)
+              : originalOpen.call(this, name, version);
+          realRequest.onupgradeneeded = (event) => {
+            fakeRequest.result = realRequest.result;
+            fakeRequest.onupgradeneeded?.(event);
+          };
+          realRequest.onsuccess = (event) => {
+            fakeRequest.result = realRequest.result;
+            fakeRequest.onsuccess?.(event);
+          };
+          realRequest.onerror = (event) => {
+            fakeRequest.error = realRequest.error;
+            fakeRequest.onerror?.(event);
+          };
+        };
+        return fakeRequest as unknown as IDBOpenDBRequest;
+      }
+      return version === undefined
+        ? originalOpen.call(this, name)
+        : originalOpen.call(this, name, version);
+    };
+  });
+}
+
+async function armMetaDbOpenGate(page: Page) {
+  await page.evaluate(() => {
+    (window as unknown as MetaDbGateWindow).__lorebookHoldMetaDbOpen = true;
+  });
+}
+
+async function waitForMetaDbOpenGate(page: Page) {
+  await page.waitForFunction(
+    () =>
+      (window as unknown as MetaDbGateWindow).__lorebookMetaDbOpenPending ===
+      true,
+  );
+}
+
+async function releaseMetaDbOpenGate(page: Page) {
+  await page.evaluate(() => {
+    const testWindow = window as unknown as MetaDbGateWindow;
+    testWindow.__lorebookMetaDbOpenPending = false;
+    testWindow.__lorebookReleaseMetaDbOpen?.();
+  });
 }
 
 async function blockPersistenceLocalStorage(page: Page) {
@@ -137,6 +220,19 @@ test.beforeAll(async () => {
       null,
     ],
   );
+  await database.query(
+    `INSERT INTO "Entry" ("id", "userId", "name", "type", "content", "plainText", "updatedAt", "parentId")
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, NOW(), $7)`,
+    [
+      replacementEditEntryId,
+      TEST_USER_A_ID,
+      replacementEditEntryName,
+      "character",
+      JSON.stringify(initialContent),
+      initialText,
+      null,
+    ],
+  );
 });
 
 test.afterAll(async () => {
@@ -144,8 +240,8 @@ test.afterAll(async () => {
 
   try {
     await database.query(
-      `DELETE FROM "Entry" WHERE "id" IN ($1, $2, $3)`,
-      [entryId, staleResetEntryId, legacyEditEntryId],
+      `DELETE FROM "Entry" WHERE "id" IN ($1, $2, $3, $4)`,
+      [entryId, staleResetEntryId, legacyEditEntryId, replacementEditEntryId],
     );
   } finally {
     await database.end();
@@ -508,5 +604,113 @@ test("conserva las ediciones de la caché histórica cuando otra pestaña public
     expect(pageErrors).toEqual([]);
   } finally {
     await secondPage.close();
+  }
+});
+
+test("conserva desde el editor una edición hecha durante el reemplazo y descarta la anterior", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await installMetaDbOpenGate(page);
+
+  const syncPattern = `**/api/entries/${replacementEditEntryId}/sync`;
+  let blockSync = false;
+
+  await page.route(syncPattern, async (route) => {
+    if (blockSync) {
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+
+  try {
+    await page.goto(`/entries/${replacementEditEntryId}`);
+    const editor = page.locator(".bn-editor");
+    await expect(editor).toBeVisible({ timeout: 15_000 });
+    await expect(editor).toContainText(initialText);
+    await expect(page.locator('[data-save-status="saved"]')).toBeVisible({
+      timeout: 15_000,
+    });
+
+    // Edición local que el reset del servidor descartará.
+    blockSync = true;
+    const paragraph = editor
+      .locator('[data-content-type="paragraph"]')
+      .first();
+    await paragraph.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" descartada");
+    await expect(editor).toContainText("descartada");
+    const retryButton = page.getByRole("button", { name: "Retry sync" });
+    await expect(retryButton).toBeVisible({ timeout: 15_000 });
+
+    // Simula un cambio de generación (como una restauración) para que el
+    // servidor responda con reset y el estado canónico sin la edición local.
+    await database?.query(
+      `UPDATE "Entry" SET "docGeneration" = "docGeneration" + 1 WHERE "id" = $1`,
+      [replacementEditEntryId],
+    );
+
+    await armMetaDbOpenGate(page);
+    blockSync = false;
+    await retryButton.click();
+    await waitForMetaDbOpenGate(page);
+
+    // El editor ya usa el documento restaurado mientras el reemplazo sigue
+    // esperando la persistencia.
+    await expect(editor).toContainText(initialText, { timeout: 15_000 });
+    await expect(editor).not.toContainText("descartada");
+
+    const restoredParagraph = editor
+      .locator('[data-content-type="paragraph"]')
+      .first();
+    await restoredParagraph.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" restaurada");
+    const restoredText = `${initialText} restaurada`;
+    await expect(editor).toContainText(restoredText);
+    await expect(page.locator('[data-save-status="unsaved"]')).toBeVisible();
+    await expect(page.locator('[data-save-status="saved"]')).toHaveCount(0);
+    const beforeSync = await database?.query(
+      `SELECT "plainText" FROM "Entry" WHERE "id" = $1`,
+      [replacementEditEntryId],
+    );
+    expect(String(beforeSync?.rows[0]?.plainText ?? "")).not.toContain(
+      "restaurada",
+    );
+
+    await releaseMetaDbOpenGate(page);
+
+    await expect(page.locator('[data-save-status="saved"]')).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect
+      .poll(
+        async () => {
+          const result = await database?.query(
+            `SELECT "plainText" FROM "Entry" WHERE "id" = $1`,
+            [replacementEditEntryId],
+          );
+          return String(result?.rows[0]?.plainText ?? "");
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(restoredText);
+
+    await page.unroute(syncPattern);
+    await page.reload();
+    const reloadedEditor = page.locator(".bn-editor");
+    await expect(reloadedEditor).toBeVisible({ timeout: 15_000 });
+    await expect(reloadedEditor).toContainText(restoredText, {
+      timeout: 15_000,
+    });
+    await expect(reloadedEditor).not.toContainText("descartada");
+
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await page.unroute(syncPattern).catch(() => {});
   }
 });
