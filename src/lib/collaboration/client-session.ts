@@ -725,9 +725,9 @@ export class EntryCollaborationClient {
     // Si el documento inicial vino del servidor, ese estado ya está confirmado:
     // mandarlo entero como update duplicaría el documento en el cuerpo. Solo
     // hay que enviar las ediciones locales que no estén en ese estado.
-    this.ackedStateVector =
-      this.loadAckedStateVector() ??
-      (options.initialYdoc ? encodeYjsStateVector(this.doc) : null);
+    this.ackedStateVector = options.initialYdoc
+      ? encodeYjsStateVector(this.doc)
+      : this.loadAckedStateVector();
     this.snapshot = {
       status: "connecting",
       error: null,

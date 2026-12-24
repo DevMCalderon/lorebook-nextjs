@@ -337,6 +337,112 @@ describe("EntryCollaborationClient", () => {
     }
   });
 
+  it("no marca pendientes los cambios del servidor aunque el ACK almacenado sea antiguo", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    sessionStorage.setItem(
+      "lorebook-collab-ack:entry-1:g0",
+      encodeBase64(Y.encodeStateVector(seeded.doc)),
+    );
+    seeded.doc.getMap("scratch").set("server", "newer");
+    const serverState = encodeYjsState(seeded.doc);
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: serverState,
+      initialContent: [],
+      initialVersion: 2,
+    });
+    const statuses: string[] = [];
+    const unsubscribe = client.subscribe((snapshot) => {
+      statuses.push(snapshot.status);
+    });
+
+    try {
+      await client.start();
+
+      expect(statuses).not.toContain("pending");
+      expect(client.getSnapshot().status).toBe("offline");
+      expect(client.getSnapshot().hasPendingChanges).toBe(false);
+      const firstRequest = parseRequest(fetchMock.mock.calls[0]);
+      expect(firstRequest.documents[0].update).toBeDefined();
+      expect(
+        decodeUpdatePayload(firstRequest.documents[0].update!).length,
+      ).toBeLessThan(16);
+
+      await client.retry();
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(client.getSnapshot().hasPendingChanges).toBe(false);
+    } finally {
+      unsubscribe();
+      client.stop();
+    }
+  });
+
+  it("sigue marcando pendientes las ediciones recuperadas con un ACK antiguo", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    sessionStorage.setItem(
+      "lorebook-collab-ack:entry-1:g0",
+      encodeBase64(Y.encodeStateVector(seeded.doc)),
+    );
+    seeded.doc.getMap("scratch").set("server", "newer");
+    const serverState = encodeYjsState(seeded.doc);
+    const serverDoc = createEntryYDocFromState(serverState);
+    const cacheDoc = createEntryYDocFromState(serverState);
+    cacheDoc.getMap("scratch").set("local", "recovered");
+    const recoveredUpdate = Y.encodeStateAsUpdate(
+      cacheDoc,
+      Y.encodeStateVector(serverDoc),
+    );
+    cacheDoc.destroy();
+    serverDoc.destroy();
+    fakePersistence.state.onSync = (persistence, name, doc) => {
+      if (name !== "lorebook-entry:entry-1:g0") return;
+      Y.applyUpdate(doc as Y.Doc, recoveredUpdate, persistence);
+    };
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: serverState,
+      initialContent: [],
+      initialVersion: 2,
+    });
+
+    try {
+      await client.start();
+
+      expect(client.getBundle().doc.getMap("scratch").get("local")).toBe(
+        "recovered",
+      );
+      expect(client.getSnapshot().status).toBe("offline");
+      expect(client.getSnapshot().hasPendingChanges).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("descarta el título de un sondeo en vuelo al confirmar una lectura fresca", async () => {
     const seeded = seedEntryDocument([paragraph("Base")]);
     const serverState = encodeBase64(encodeYjsState(seeded.doc));
