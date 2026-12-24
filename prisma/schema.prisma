@@ -23,6 +23,12 @@ model Entry {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // Estado Yjs del documento colaborativo. `content` queda como semilla y
+  // respaldo; `docVersion` detecta cambios y `docGeneration` marca resets.
+  ydoc          Bytes?
+  docVersion    Int      @default(0)
+  docGeneration Int      @default(0)
+
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   // Borrado lógico: null = visible; con fecha = en la papelera.
@@ -37,6 +43,7 @@ model Entry {
 
   versions EntryVersion[] // // el "álbum de snapshots" de esta ficha
   scenes   Scene[]
+  presences EntryPresence[]
 
   @@index([userId, deletedAt])
   @@index([type])
@@ -56,6 +63,8 @@ model Scene {
 
   fragments Fragment[]
 
+  presences ScenePresence[]
+
   @@index([entryId])
   @@map("scenes")
 }
@@ -68,6 +77,10 @@ model Fragment {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
+  ydoc          Bytes?
+  docVersion    Int      @default(0)
+  docGeneration Int      @default(0)
+
   sceneId String?
   scene   Scene?  @relation(fields: [sceneId], references: [id], onDelete: Cascade)
 
@@ -79,12 +92,51 @@ model EntryVersion {
   id        String   @id @default(cuid())
   name      String
   content   Json
+  ydoc      Bytes?
   createdAt DateTime @default(now())
 
   entryId String
   entry   Entry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
 
   @@index([entryId])
+}
+
+// Presencia efímera de quien está editando una entry. La fila se purga por
+// `lastSeenAt` cuando deja de recibir heartbeats.
+model EntryPresence {
+  id         String   @id @default(cuid())
+  entryId    String
+  sessionId  String
+  name       String
+  color      String
+  awareness  Bytes?
+  lastSeenAt DateTime @default(now())
+
+  entry Entry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@unique([entryId, sessionId])
+  @@index([entryId, lastSeenAt])
+  @@index([lastSeenAt])
+  @@map("entry_presence")
+}
+
+// En una escena el polling es por lote: el awareness de cada fragment se
+// guarda en el mismo JSON para no crear una fila por fragment.
+model ScenePresence {
+  id                  String   @id @default(cuid())
+  sceneId             String
+  sessionId           String
+  name                String
+  color               String
+  awarenessByFragment Json     @default("{}")
+  lastSeenAt          DateTime @default(now())
+
+  scene Scene @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+
+  @@unique([sceneId, sessionId])
+  @@index([sceneId, lastSeenAt])
+  @@index([lastSeenAt])
+  @@map("scene_presence")
 }
 
 // ---------------------------------------------------------------------------

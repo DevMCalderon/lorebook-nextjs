@@ -1,13 +1,18 @@
 "use server";
 
-import { blocksToPlainText } from "@/lib/blocks";
 import { getDescendantIds, type EntryListItem } from "@/lib/entry-tree";
+import {
+  ENTRY_TITLE_TOO_LONG_MESSAGE,
+  isEntryTitleWithinLimit,
+} from "@/lib/entry-title";
 import {
   buildSnippet,
   CONTENT_SEARCH_LIMIT,
   normalizeSearchTerm,
   type EntrySearchSnippet,
 } from "@/lib/entry-search";
+import { seedEntryDocument } from "@/lib/collaboration/entry-document";
+import { assertUpdateWithinLimit } from "@/lib/collaboration/protocol";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/require-user-id";
 import { maybeSnapshot } from "@/lib/version-snapshots";
@@ -27,6 +32,9 @@ export type EntryContentMatch = {
 };
 
 const entryIdSchema = z.string().min(1);
+const entryTitleSchema = z.string().refine(isEntryTitleWithinLimit, {
+  message: ENTRY_TITLE_TOO_LONG_MESSAGE,
+});
 const contentSearchTermSchema = z.string().trim().min(1).max(100);
 
 // Todas las consultas internas reciben el userId ya resuelto para no repetir
@@ -58,6 +66,17 @@ export async function getEntry(id: string) {
   return prisma.entry.findFirst({
     where: { id: entryIdSchema.parse(id), userId, deletedAt: null },
   });
+}
+
+// Trae solo el título actual para reconciliarlo tras un guardado local sin
+// recargar el contenido completo de la ficha.
+export async function getEntryTitle(id: string): Promise<string | null> {
+  const userId = await requireUserId();
+  const entry = await prisma.entry.findFirst({
+    where: { id: entryIdSchema.parse(id), userId, deletedAt: null },
+    select: { name: true },
+  });
+  return entry?.name ?? null;
 }
 
 type ContentSearchRow = {
@@ -130,7 +149,9 @@ export async function createEntry(
   parentId?: string | null,
 ) {
   const userId = await requireUserId();
-  const plainText = blocksToPlainText(content);
+  const parsedName = entryTitleSchema.parse(name);
+  const seeded = seedEntryDocument(content);
+  assertUpdateWithinLimit(seeded.ydoc);
   const resolvedParentId = parentId || null;
 
   if (resolvedParentId) {
@@ -146,10 +167,12 @@ export async function createEntry(
   const entry = await prisma.entry.create({
     data: {
       userId,
-      name: name || "Untitled",
+      name: parsedName || "Untitled",
       type: "character",
-      content: content as object,
-      plainText,
+      content: seeded.blocks as object,
+      plainText: seeded.plainText,
+      ydoc: seeded.ydoc,
+      docVersion: 1,
       parentId: resolvedParentId,
     },
   });
@@ -158,27 +181,81 @@ export async function createEntry(
   return entry.id;
 }
 
-// Actualiza una ficha que ya existe
-export async function updateEntry(id: string, name: string, content: Block[]) {
+export type UpdateEntryResult =
+  | { ok: true }
+  | { ok: false; error: string };
+
+// Actualiza una ficha que ya existe con un reemplazo completo del contenido.
+// Regenera el Y.Doc y la generación para que los clientes abiertos adopten el
+// nuevo estado en vez de mezclarlo con ramas Yjs antiguas.
+export async function updateEntry(
+  id: string,
+  name: string,
+  content: Block[],
+): Promise<UpdateEntryResult> {
   const userId = await requireUserId();
-  const plainText = blocksToPlainText(content);
+  const parsedName = entryTitleSchema.parse(name);
+  const seeded = seedEntryDocument(content);
+  assertUpdateWithinLimit(seeded.ydoc);
 
   // Antes de sobrescribir, guarda una foto de cómo estaba (si ya pasó suficiente tiempo).
   // Si la entry ya está en la papelera o es de otro usuario, no la tocamos.
   const current = await prisma.entry.findFirst({
     where: { id, userId, deletedAt: null },
   });
+  if (!current) {
+    return { ok: false, error: "Entry not found." };
+  }
+
+  await maybeSnapshot(
+    id,
+    userId,
+    current.name,
+    current.content,
+    current.ydoc,
+  );
+
+  const { count } = await prisma.entry.updateMany({
+    where: { id, userId, deletedAt: null },
+    data: {
+      name: parsedName || "Untitled",
+      content: seeded.blocks as object,
+      plainText: seeded.plainText,
+      ydoc: seeded.ydoc,
+      docVersion: { increment: 1 },
+      docGeneration: { increment: 1 },
+    },
+  });
+  // La ficha pudo borrarse entre la lectura y la escritura.
+  if (count === 0) {
+    return { ok: false, error: "Entry not found." };
+  }
+  return { ok: true };
+}
+
+// Guarda solo el título mediante last-write-wins; el contenido viaja por el
+// endpoint de sincronización Yjs para no pisar ediciones concurrentes.
+export async function updateEntryTitle(id: string, name: string) {
+  const userId = await requireUserId();
+  const entryId = entryIdSchema.parse(id);
+  const parsedName = entryTitleSchema.parse(name);
+
+  const current = await prisma.entry.findFirst({
+    where: { id: entryId, userId, deletedAt: null },
+  });
   if (!current) return;
 
-  await maybeSnapshot(id, userId, current.name, current.content);
+  await maybeSnapshot(
+    entryId,
+    userId,
+    current.name,
+    current.content,
+    current.ydoc,
+  );
 
   await prisma.entry.updateMany({
-    where: { id, userId },
-    data: {
-      name: name || "Untitled",
-      content: content as object,
-      plainText,
-    },
+    where: { id: entryId, userId, deletedAt: null },
+    data: { name: parsedName || "Untitled" },
   });
 }
 

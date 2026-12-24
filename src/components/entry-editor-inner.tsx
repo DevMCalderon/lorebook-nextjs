@@ -17,9 +17,12 @@ import { createNewSectionBlocks } from "@/components/blocknote/new-section-block
 import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";
 import {
   createEntry,
+  getEntryTitle,
   setEntryParent,
   updateEntry,
+  updateEntryTitle,
 } from "@/app/entries/actions/entry-actions";
+import { CollaborationStatusIndicator } from "@/components/collaboration-status-indicator";
 import { SectionHeadingButton } from "@/components/section-heading-button";
 import { Input } from "@/components/ui/input";
 import {
@@ -36,13 +39,24 @@ import {
   useRegisterNavigationGuard,
 } from "@/components/navigation-guard";
 import { SaveStatusIndicator } from "@/components/save-status-indicator";
-import { useDebouncedSave } from "@/hooks/use-debounced-save";
+import { useCollaborativeEntry } from "@/hooks/use-collaborative-entry";
+import { useDebouncedSave, type SaveStatus } from "@/hooks/use-debounced-save";
 import { useSectionHeadingLevel } from "@/hooks/use-section-heading-level";
+import type { CollaborationStatus } from "@/lib/collaboration/client-session";
+import {
+  ENTRY_TITLE_TOO_LONG_MESSAGE,
+  isEntryTitleWithinLimit,
+} from "@/lib/entry-title";
 import type { EntryListItem } from "@/lib/entry-tree";
 import type { SectionHeadingLevel } from "@/lib/section-heading-levels";
 import { hasPendingSave } from "@/lib/save-status";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
+import {
+  markEntryCreatedInThisSession,
+  wasEntryCreatedInThisSession,
+  clearEntryCreatedInThisSession,
+} from "./entry-editor-session";
 import {
   ChevronDown,
   ChevronUp,
@@ -62,6 +76,11 @@ type Props = {
   entryId?: string;
   initialName?: string;
   initialContent?: Block[];
+  initialYdocState?: string | null;
+  initialDocVersion?: number;
+  initialDocGeneration?: number;
+  accountName?: string | null;
+  collaborationPollIntervalMs?: number;
   initialParentId?: string | null;
   parentCandidates?: ParentCandidate[];
   entries?: EntryListItem[];
@@ -72,9 +91,19 @@ type Props = {
 const DOUBLE_TAP_DELAY_MS = 300;
 const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)"; // breakpoint lg de Tailwind
 
-// Entries creadas en esta pestaña: al remontar tras router.replace seguimos
-// en edición en móvil, en lugar de volver al modo lectura a media escritura.
-const entriesCreatedInThisSession = new Set<string>();
+class EntryTitleValidationError extends Error {}
+class EntrySaveError extends Error {}
+
+function combineSaveStatus(
+  localStatus: SaveStatus,
+  collaborationStatus: CollaborationStatus | null,
+): CollaborationStatus {
+  if (localStatus === "saving") return "saving";
+  if (collaborationStatus === "error") return "error";
+  if (collaborationStatus === "offline") return "offline";
+  if (localStatus === "unsaved") return "pending";
+  return collaborationStatus ?? "connecting";
+}
 
 function subscribeToDesktopQuery(onChange: () => void) {
   const mediaQuery = window.matchMedia(DESKTOP_MEDIA_QUERY);
@@ -100,6 +129,11 @@ export function EntryEditorInner({
   entryId,
   initialName,
   initialContent,
+  initialYdocState = null,
+  initialDocVersion = 0,
+  initialDocGeneration = 0,
+  accountName = null,
+  collaborationPollIntervalMs = 3000,
   initialParentId = null,
   parentCandidates = [],
   entries,
@@ -110,7 +144,7 @@ export function EntryEditorInner({
   const [name, setName] = useState(initialName ?? "");
   const isDesktop = useIsDesktop();
   const [isEditingOnMobile, setIsEditingOnMobile] = useState(
-    () => !entryId || entriesCreatedInThisSession.has(entryId),
+    () => !entryId || wasEntryCreatedInThisSession(entryId),
   );
   const isEditing = isDesktop || isEditingOnMobile;
   const [parentId, setParentId] = useState<string | null>(initialParentId);
@@ -144,6 +178,33 @@ export function EntryEditorInner({
   // Durante un guardado explícito de navegación no queremos redirigir la
   // pestaña a la ficha recién creada: el usuario ya eligió otro destino.
   const skipCreateRedirectRef = useRef(false);
+  const [isTitleFocused, setIsTitleFocused] = useState(false);
+  // El nombre del servidor solo se aplica a la interfaz cuando llega un valor
+  // nuevo; si el usuario está escribiendo o guardando, esperamos a que termine.
+  const lastServerEntryNameRef = useRef(initialName ?? "");
+  const pendingRemoteEntryNameRef = useRef<string | null>(null);
+  const pendingRemoteEntryNameRevisionRef = useRef(-1);
+  const processedServerEntryNameRevisionRef = useRef(0);
+  const localEntryNameRevisionRef = useRef(0);
+  const awaitingTitleReconciliationRef = useRef(false);
+
+  const {
+    collaboration,
+    snapshot: collaborationSnapshot,
+    getLatestSnapshot,
+    confirmServerEntryName,
+    flush: flushCollaboration,
+    retry: retryCollaboration,
+  } = useCollaborativeEntry({
+    entryId: entryId ?? null,
+    initialYdocState,
+    initialContent,
+    initialVersion: initialDocVersion,
+    initialGeneration: initialDocGeneration,
+    initialName: initialName ?? "",
+    accountName,
+    pollIntervalMs: collaborationPollIntervalMs,
+  });
 
   useEffect(() => {
     // Strict Mode ejecuta limpieza y un segundo montaje en desarrollo: hay
@@ -157,9 +218,70 @@ export function EntryEditorInner({
   const performSave = useCallback(async () => {
     const content = contentRef.current;
     const currentName = nameRef.current; // <- lee siempre el valor más reciente
+    if (!isEntryTitleWithinLimit(currentName)) {
+      setSaveError(ENTRY_TITLE_TOO_LONG_MESSAGE);
+      throw new EntryTitleValidationError();
+    }
+    const localNameRevision = localEntryNameRevisionRef.current;
 
     if (currentIdRef.current) {
-      await updateEntry(currentIdRef.current, currentName, content);
+      if (entryId) {
+        const savedEntryId = currentIdRef.current;
+        await updateEntryTitle(savedEntryId, currentName);
+
+        // Cualquier título remoto observado hasta aquí pudo leerse antes de
+        // esta escritura; la lectura fresca decide qué quedó en el servidor.
+        const confirmationRevision =
+          getLatestSnapshot()?.serverEntryNameRevision ?? 0;
+        if (
+          pendingRemoteEntryNameRevisionRef.current <= confirmationRevision
+        ) {
+          pendingRemoteEntryNameRef.current = null;
+          pendingRemoteEntryNameRevisionRef.current = -1;
+        }
+
+        const readStartRevision =
+          getLatestSnapshot()?.serverEntryNameRevision ?? 0;
+        try {
+          // El orden de llegada de las respuestas no ordena las escrituras:
+          // una lectura fresca confirma qué título quedó realmente en el
+          // servidor y lo deja pendiente aunque el sondeo ya lo hubiera visto.
+          const latestEntryName = await getEntryTitle(savedEntryId);
+          const currentRevision =
+            getLatestSnapshot()?.serverEntryNameRevision ?? 0;
+          if (localEntryNameRevisionRef.current === localNameRevision) {
+            if (currentRevision !== readStartRevision) {
+              awaitingTitleReconciliationRef.current = true;
+            } else if (latestEntryName !== null) {
+              // La confirmación es un título nuevo aunque coincida con el
+              // último sondeo; fuerza su aplicación al terminar el guardado.
+              awaitingTitleReconciliationRef.current = true;
+              confirmServerEntryName(latestEntryName);
+            }
+          }
+        } catch {
+          // El guardado ya quedó confirmado; no reutilizamos pendientes
+          // ambiguos y el próximo sondeo reconciliará el título.
+          if (localEntryNameRevisionRef.current === localNameRevision) {
+            awaitingTitleReconciliationRef.current = true;
+          }
+        }
+      } else {
+        // La ficha nació en esta pantalla y su editor colaborativo todavía no
+        // existe (aparece al remontar en /entries/[id]): sin canal Yjs, lo
+        // escrito durante la creación solo se conserva guardando el cuerpo
+        // completo.
+        const result = await updateEntry(
+          currentIdRef.current,
+          currentName,
+          content,
+        );
+        if (!result.ok) {
+          // Lanza para que el guardado quede pendiente y se muestre el error.
+          throw new EntrySaveError(result.error);
+        }
+      }
+      if (isMountedRef.current) setSaveError(null);
     } else {
       const newId = await createEntry(
         currentName,
@@ -167,44 +289,150 @@ export function EntryEditorInner({
         parentIdRef.current,
       );
       currentIdRef.current = newId;
-      entriesCreatedInThisSession.add(newId);
+      markEntryCreatedInThisSession(newId);
 
       // Si la entry se creó mientras el usuario navegaba fuera, no lo
       // devolvemos al editor: el contenido ya quedó guardado.
       if (isMountedRef.current) {
+        setSaveError(null);
         setSavedEntryId(newId); // <- hace que aparezca el botón de historial
         if (!skipCreateRedirectRef.current) {
           router.replace(`/entries/${newId}`);
         }
       }
     }
-  }, [router]);
+  }, [entryId, getLatestSnapshot, confirmServerEntryName, router]);
 
-  const { status, scheduleSave, flush } = useDebouncedSave(performSave);
+  const {
+    status: localSaveStatus,
+    scheduleSave,
+    flush: flushLocalSave,
+  } = useDebouncedSave(performSave, {
+    onError: (error) => {
+      if (error instanceof EntryTitleValidationError) return;
+      setSaveError(
+        error instanceof EntrySaveError
+          ? error.message
+          : "Could not save your changes. Please try again.",
+      );
+    },
+  });
 
   const flushForNavigation = useCallback(async () => {
     skipCreateRedirectRef.current = true;
     try {
-      await flush();
+      await flushLocalSave();
+      await flushCollaboration();
     } finally {
       skipCreateRedirectRef.current = false;
     }
-  }, [flush]);
+  }, [flushLocalSave, flushCollaboration]);
+
+  const hasPendingEditorChanges =
+    hasPendingSave(localSaveStatus) ||
+    (collaborationSnapshot?.hasPendingChanges ?? false);
 
   useRegisterNavigationGuard({
-    isDirty: hasPendingSave(status),
+    isDirty: hasPendingEditorChanges,
     flush: flushForNavigation,
     onError: setSaveError,
   });
 
   const editor = useAppBlockNoteEditor({
     initialContent,
+    collaboration: collaboration ?? undefined,
     onChange: (currentEditor) => {
       contentRef.current = currentEditor.document;
       setSaveError(null);
-      scheduleSave();
+      // En una entry existente el contenido viaja por el canal Yjs; el
+      // autosave local queda solo para crear fichas nuevas.
+      if (!collaboration) scheduleSave();
     },
   });
+
+  // Sincroniza el título cuando otra pestaña lo cambia. Es last-write-wins:
+  // nunca pisamos lo que el usuario está escribiendo en ese momento.
+  const serverEntryName = collaborationSnapshot?.serverEntryName;
+  const serverEntryNameRevision =
+    collaborationSnapshot?.serverEntryNameRevision ?? 0;
+  useEffect(() => {
+    if (!entryId || serverEntryName === undefined) return;
+    if (
+      serverEntryNameRevision <= processedServerEntryNameRevisionRef.current
+    ) {
+      return;
+    }
+    processedServerEntryNameRevisionRef.current = serverEntryNameRevision;
+
+    const shouldForceReconcile = awaitingTitleReconciliationRef.current;
+    awaitingTitleReconciliationRef.current = false;
+    if (
+      !shouldForceReconcile &&
+      serverEntryName === lastServerEntryNameRef.current
+    ) {
+      return;
+    }
+
+    lastServerEntryNameRef.current = serverEntryName;
+    if (isTitleFocused || hasPendingSave(localSaveStatus)) {
+      pendingRemoteEntryNameRef.current = serverEntryName;
+      pendingRemoteEntryNameRevisionRef.current = serverEntryNameRevision;
+      return;
+    }
+
+    pendingRemoteEntryNameRef.current = null;
+    pendingRemoteEntryNameRevisionRef.current = -1;
+    if (nameRef.current === serverEntryName) return;
+    nameRef.current = serverEntryName;
+    setName(serverEntryName);
+  }, [
+    entryId,
+    serverEntryName,
+    serverEntryNameRevision,
+    isTitleFocused,
+    localSaveStatus,
+  ]);
+
+  useEffect(() => {
+    if (!entryId || isTitleFocused || hasPendingSave(localSaveStatus)) return;
+
+    const pendingName = pendingRemoteEntryNameRef.current;
+    if (pendingName === null) return;
+    pendingRemoteEntryNameRef.current = null;
+    pendingRemoteEntryNameRevisionRef.current = -1;
+    if (nameRef.current === pendingName) return;
+
+    nameRef.current = pendingName;
+    setName(pendingName);
+  }, [entryId, isTitleFocused, localSaveStatus]);
+
+  const collaborationStatus = collaborationSnapshot?.status ?? null;
+  const combinedStatus = combineSaveStatus(
+    localSaveStatus,
+    collaborationStatus,
+  );
+  const waitingForInitialSeed =
+    Boolean(entryId) &&
+    initialYdocState === null &&
+    collaborationSnapshot !== null &&
+    !collaborationSnapshot.initialSyncComplete;
+  const initialSeedFailed =
+    waitingForInitialSeed &&
+    (collaborationStatus === "error" || collaborationStatus === "offline");
+  const isTitleTooLong = !isEntryTitleWithinLimit(name);
+  const displayedSaveError =
+    (isTitleTooLong ? ENTRY_TITLE_TOO_LONG_MESSAGE : null) ??
+    saveError ??
+    (!waitingForInitialSeed && collaborationStatus === "error"
+      ? (collaborationSnapshot?.error ?? "Could not sync")
+      : null);
+
+  function handleRetrySync() {
+    setSaveError(null);
+    void retryCollaboration().catch(() => {
+      // El snapshot de colaboración ya refleja el error para la interfaz.
+    });
+  }
 
   async function handleParentChange(nextParentId: string | null) {
     const previous = parentIdRef.current;
@@ -224,9 +452,14 @@ export function EntryEditorInner({
 
   function handleNameChange(e: React.ChangeEvent<HTMLInputElement>) {
     const value = e.target.value;
+    localEntryNameRevisionRef.current += 1;
+    pendingRemoteEntryNameRef.current = null;
+    pendingRemoteEntryNameRevisionRef.current = -1;
+    awaitingTitleReconciliationRef.current = false;
     setName(value); // actualiza lo que se VE en pantalla
     nameRef.current = value; // actualiza lo que se GUARDA (al instante, sin esperar)
     setSaveError(null);
+    if (!isEntryTitleWithinLimit(value)) return;
     scheduleSave();
   }
 
@@ -314,7 +547,7 @@ export function EntryEditorInner({
     editor.blur(); // cierra el teclado del móvil
     setIsEditingOnMobile(false);
     // Si la entry se creó en esta pestaña, al reabrirla debe verse en modo lectura.
-    if (savedEntryId) entriesCreatedInThisSession.delete(savedEntryId);
+    if (savedEntryId) clearEntryCreatedInThisSession(savedEntryId);
   }
 
   function handleContentTap(event: React.MouseEvent<HTMLDivElement>) {
@@ -362,7 +595,10 @@ export function EntryEditorInner({
               type="text"
               value={name}
               onChange={handleNameChange}
+              onFocus={() => setIsTitleFocused(true)}
+              onBlur={() => setIsTitleFocused(false)}
               readOnly={!isEditing}
+              aria-invalid={isTitleTooLong || undefined}
               placeholder="Untitled"
               title="Document title"
               className="text-lg! md:text-xl! font-semibold focus-visible:border-none focus-visible:ring-1 border-[0.5] border-transparent hover:border hover:border-border text-ellipsis w-30 max-w-full min-w-0 md:w-auto md:max-w-96 md:field-sizing-content text-foreground/70 placeholder:text-foreground/40 bg-input/20!"
@@ -416,7 +652,20 @@ export function EntryEditorInner({
             {/* Display more options */}
             <EllipsisVertical className="size-4 mx-1.5" />
 
-            <SaveStatusIndicator status={status} className="mx-1.5" />
+            {entryId ? (
+              <CollaborationStatusIndicator
+                status={combinedStatus}
+                error={collaborationSnapshot?.error ?? saveError}
+                onRetry={handleRetrySync}
+                hasPendingChanges={hasPendingEditorChanges}
+                className="mx-1.5"
+              />
+            ) : (
+              <SaveStatusIndicator
+                status={localSaveStatus}
+                className="mx-1.5"
+              />
+            )}
 
             {/* history versions */}
             {savedEntryId ? (
@@ -482,9 +731,9 @@ export function EntryEditorInner({
         />
       </div>
 
-      {saveError ? (
+      {displayedSaveError ? (
         <p role="alert" className="px-4 text-sm text-destructive">
-          {saveError}
+          {displayedSaveError}
         </p>
       ) : null}
 
@@ -525,7 +774,36 @@ export function EntryEditorInner({
                 {sectionHeadingLevelError}
               </p>
             ) : null}
-            <AppBlockNoteView editor={editor} editable={isEditing} />
+            {waitingForInitialSeed ? (
+              initialSeedFailed ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center gap-3 rounded-md border border-border p-4 text-sm text-destructive"
+                >
+                  <span>Could not load the collaborative document.</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleRetrySync}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : (
+                <div
+                  aria-busy="true"
+                  aria-label="Loading entry content"
+                  className="flex flex-col gap-2 py-2"
+                >
+                  <div className="h-4 w-3/4 animate-pulse rounded bg-muted" />
+                  <div className="h-4 w-full animate-pulse rounded bg-muted" />
+                  <div className="h-4 w-2/3 animate-pulse rounded bg-muted" />
+                </div>
+              )
+            ) : (
+              <AppBlockNoteView editor={editor} editable={isEditing} />
+            )}
           </div>
         </Container>
       </div>

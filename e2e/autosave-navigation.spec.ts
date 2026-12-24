@@ -263,6 +263,58 @@ test("entry saves before navigating from the navbar", async ({ page }) => {
   }
 });
 
+test("entry title enforces the 100 character limit and flags legacy long titles", async ({
+  page,
+}) => {
+  const legacyTitle = "a".repeat(101);
+  const entryId = await createEntryFixture(legacyTitle);
+  const nearLimitTitle = "c".repeat(99);
+  const astralTooLongTitle = "𠀀".repeat(101);
+  const finalTitle = "𠀀".repeat(100);
+
+  try {
+    await page.goto(`/entries/${entryId}`);
+
+    const nameInput = page.locator('input[title="Document title"]');
+    const titleAlert = page
+      .getByRole("alert")
+      .filter({ hasText: "Title must be 100 characters or fewer." });
+    await expect(nameInput).toHaveValue(legacyTitle);
+    await expect(nameInput).not.toHaveAttribute("maxlength");
+    await expect(titleAlert).toBeVisible();
+
+    await nameInput.fill(nearLimitTitle);
+    await nameInput.press("End");
+    await page.keyboard.type("xy");
+    await expect(nameInput).toHaveValue(`${nearLimitTitle}xy`);
+    await expect(titleAlert).toBeVisible();
+
+    await nameInput.fill(astralTooLongTitle);
+    await expect(titleAlert).toBeVisible();
+
+    await nameInput.fill(finalTitle);
+    await expect(titleAlert).toHaveCount(0);
+    await expect(page.locator('[data-save-status="saved"]')).toBeVisible({
+      timeout: 10_000,
+    });
+
+    await expect
+      .poll(
+        async () => {
+          const entryResult = await database?.query(
+            `SELECT "name" FROM "Entry" WHERE "id" = $1`,
+            [entryId],
+          );
+          return entryResult?.rows[0]?.name ?? null;
+        },
+        { timeout: 10_000 },
+      )
+      .toBe(finalTitle);
+  } finally {
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+  }
+});
+
 test("a new entry is created before navigating away", async ({ page }) => {
   const entryName = `E2E guard new entry ${Date.now()}`;
 
@@ -295,5 +347,79 @@ test("a new entry is created before navigating away", async ({ page }) => {
       entryName,
     ]);
     throw error;
+  }
+});
+
+test("keeps edits typed while a new entry is still being created", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+
+  const entryName = `E2E pending create ${Date.now()}`;
+  const newEntryPath = "/entries/new";
+
+  let markCreateStarted = () => {};
+  const createStarted = new Promise<void>((resolve) => {
+    markCreateStarted = resolve;
+  });
+  let releaseCreate = () => {};
+  const createCanFinish = new Promise<void>((resolve) => {
+    releaseCreate = resolve;
+  });
+  let holdsNextPost = true;
+
+  // Retenemos la respuesta de la creación para poder escribir mientras la
+  // ficha ya no tiene id local pero su editor colaborativo aún no existe.
+  const createRouteMatcher = (url: URL) => url.pathname === newEntryPath;
+  await page.route(createRouteMatcher, async (route) => {
+    if (!holdsNextPost || route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    holdsNextPost = false;
+    markCreateStarted();
+    await createCanFinish;
+    await route.continue();
+  });
+
+  try {
+    await page.goto(newEntryPath);
+
+    const nameInput = page.locator('input[title="Document title"]');
+    await nameInput.fill(entryName);
+
+    const editor = page.locator(".bn-editor");
+    await editor.click();
+    await page.keyboard.type("Draft text");
+
+    await createStarted;
+    await page.keyboard.type(" typed while creating");
+
+    // El guard debe esperar la creación y guardar también lo escrito después.
+    await page.getByRole("link", { name: "Go to homepage" }).click();
+    await page.waitForTimeout(500);
+    await expect(page).toHaveURL(/\/entries\/new$/);
+
+    releaseCreate();
+    await expect(page).toHaveURL(/\/$/, { timeout: 15_000 });
+
+    await expect
+      .poll(
+        async () => {
+          const entryResult = await database?.query(
+            `SELECT "plainText" FROM "Entry" WHERE "name" = $1`,
+            [entryName],
+          );
+          return entryResult?.rows[0]?.plainText ?? null;
+        },
+        { timeout: 15_000 },
+      )
+      .toContain("typed while creating");
+  } finally {
+    releaseCreate();
+    await page.unroute(createRouteMatcher);
+    await database?.query(`DELETE FROM "Entry" WHERE "name" = $1`, [
+      entryName,
+    ]);
   }
 });

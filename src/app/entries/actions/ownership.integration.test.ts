@@ -7,6 +7,7 @@ import {
   deleteEntry,
   getEntries,
   getEntry,
+  getEntryTitle,
   searchEntriesByContent,
   setEntryParent,
   updateEntry,
@@ -104,6 +105,7 @@ describe("entry ownership", () => {
     expect(entries.map((entry) => entry.id)).not.toContain(entryBId);
 
     await expect(getEntry(entryBId)).resolves.toBeNull();
+    await expect(getEntryTitle(entryBId)).resolves.toBeNull();
     await expect(searchEntriesByContent("private text")).resolves.toEqual({
       matches: [],
       hasMore: false,
@@ -113,7 +115,10 @@ describe("entry ownership", () => {
   it("does not update or reparent another user's entry", async () => {
     asUserA();
 
-    await updateEntry(entryBId, "hacked by A", []);
+    await expect(updateEntry(entryBId, "hacked by A", [])).resolves.toEqual({
+      ok: false,
+      error: "Entry not found.",
+    });
     await expect(setEntryParent(entryAId, entryBId)).resolves.toEqual({
       ok: false,
       error: "Parent entry not found.",

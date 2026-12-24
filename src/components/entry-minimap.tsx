@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { Block, BlockNoteEditor } from "@blocknote/core";
-import { useEditorChange } from "@blocknote/react";
+import { useEditorState } from "@blocknote/react";
 import { ListTree } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -97,18 +97,18 @@ type Props = {
 };
 
 export function EntryMinimap({ editor }: Props) {
-  const [headingItems, setHeadingItems] = useState(() =>
-    collectHeadingItems(editor.document),
-  );
   const [isSheetOpen, setIsSheetOpen] = useState(false);
 
   // Block to scroll to once the Sheet has finished closing.
   const pendingBlockIdRef = useRef<string | null>(null);
 
-  // Rebuilds the list every time the editor content changes.
-  useEditorChange(() => {
-    setHeadingItems(collectHeadingItems(editor.document));
-  }, editor);
+  // Escucha también los eventos de creación/montaje del editor: el contenido
+  // inicial de Yjs se aplica antes del primer `onChange`.
+  const headingItems = useEditorState({
+    editor,
+    selector: ({ editor: currentEditor }) =>
+      collectHeadingItems(currentEditor.document as unknown as Block[]),
+  });
 
   function scrollToBlock(blockId: string) {
     const blockElement = editor.domElement?.querySelector(
