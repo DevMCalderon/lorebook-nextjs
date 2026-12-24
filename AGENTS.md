@@ -225,7 +225,7 @@ Antes de cada commit y de cada PR, en este orden:
 1. **Lee tu diff:** `git diff HEAD` (incluye lo que ya está en el índice) más `git status` para los archivos nuevos, archivo por archivo (fase 6). Antes del PR, el diff completo es `git diff main...HEAD`.
 2. **Auditor local:** `coderabbit review --uncommitted --include-untracked` sobre los cambios sin commitear (requiere `coderabbit auth login` una vez). Si ya hay commits, `coderabbit review` a secas los incluye. Corrige cada hallazgo o descártalo con un motivo.
 3. **Verificación:** `npm run lint`, `npm run typegen`, `npx tsc --noEmit` y `npm run test` en verde.
-4. **PR con contexto:** rellena la plantilla de `.github/pull_request_template.md`. Marca riesgo **rojo** si tocas auth, Prisma/base de datos, estado global o cualquiera de los casos rojos; entonces lee el diff línea por línea.
+4. **PR con contexto:** rellena la plantilla de `.github/pull_request_template.md`. El nivel de riesgo va como bullets, no checkboxes, para que el contador de tareas de GitHub no cuente opciones excluyentes. Marca riesgo **rojo** si tocas auth, Prisma/base de datos, estado global o cualquiera de los casos rojos; entonces revisa línea por línea el código de producción sensible del diff (sin contar pruebas, lockfiles ni archivos generados). En diffs grandes prioriza auth, validación de entrada, migraciones, sincronización y estado; documenta en el PR qué zonas revisaste y apóyate en la suite y en el auditor local para el resto.
 5. **Revisión del bot (manual, solo si hay PR):** el repo no recibe revisiones automáticas hasta las 10 estrellas. Pide la revisión con `gh pr comment <número> --body "@coderabbitai review"` cuando el PR esté listo o el cambio sea de riesgo rojo — no en cada commit, porque gasta cupo del plan gratis. Si `gh` no está instalado o falla, dímelo para que la escriba yo. Tras cada push, marca como resueltos con `gh api graphql` (`resolveReviewThread`) los hilos cuyo hallazgo ya esté corregido, responde citando el commit que lo arregla sin mencionar al bot (el chat de PR tiene cupo aparte) y dime cuáles cerraste. El auditor del día a día sigue siendo `coderabbit review` en local, y no se hace merge con CI en rojo. El flujo es rama → PR → CI → merge; no se hace push directo a `main`.
 
 El template solo se aplica a PRs. No se hace push directo a `main`: todo cambio pasa por rama, PR y CI.
@@ -260,7 +260,8 @@ Adapta el reporte al nivel de riesgo. Separa **lo comprobado** de **lo supuesto*
   7. **Git:** archivos modificados, estado sin commit y mensaje propuesto.
 
 ## Comunicación
-
+### 1. Resumen: Primero responde con un resumen corto en el siguiente formato: Explica en ~150 palabras, paso a paso, de forma clara, beginner-friendly, explicando de forma fácil de entender palabras de lenguaje técnico y conceptos complejos ¿Que pasó aquí? ¿Qué causó el problema? y ¿Cómo lo solucionamos?
+### 2. Plan técnico: Después responde de forma más específica, detallada y técnica.
 - Habla en lenguaje natural: primero qué cambió para el usuario y qué puede hacer; después el porqué.
 - No nombres archivos, tipos, comandos ni herramientas salvo que sean necesarios para decidir o mantener el código.
 - No narres cada paso ni cada comando ejecutado; resume la evidencia.
