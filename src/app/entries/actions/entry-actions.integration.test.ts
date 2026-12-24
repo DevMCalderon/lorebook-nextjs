@@ -161,11 +161,64 @@ describe("updateEntry", () => {
     const entryId = await createEntry("Before update", []);
     revalidatePathMock.mockClear();
 
-    await updateEntry(entryId, "After update", []);
+    await expect(updateEntry(entryId, "After update", [])).resolves.toEqual({
+      ok: true,
+    });
 
     const entry = await prisma.entry.findUnique({ where: { id: entryId } });
     expect(entry?.name).toBe("After update");
     expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
+
+  it("returns a failure when the entry does not exist", async () => {
+    await expect(
+      updateEntry(randomUUID(), "Missing update", []),
+    ).resolves.toEqual({ ok: false, error: "Entry not found." });
+  });
+
+  it("returns a failure when the entry is in the trash", async () => {
+    const entryId = await createEntry("Trashed update", []);
+    await deleteEntry(entryId);
+
+    await expect(updateEntry(entryId, "After trash", [])).resolves.toEqual({
+      ok: false,
+      error: "Entry not found.",
+    });
+
+    const entry = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    expect(entry.name).toBe("Trashed update");
+  });
+
+  it("returns a failure when the entry is deleted during the write", async () => {
+    const entryId = await createEntry("Racing update", []);
+    const realUpdateMany = prisma.entry.updateMany.bind(prisma.entry);
+    const updateManySpy = vi
+      .spyOn(prisma.entry, "updateMany")
+      .mockImplementationOnce((args) => {
+        const deletion = realUpdateMany({
+          where: { id: entryId },
+          data: { deletedAt: new Date(), deletedBatchId: entryId },
+        });
+        return deletion.then(() => realUpdateMany(args)) as ReturnType<
+          typeof realUpdateMany
+        >;
+      });
+
+    try {
+      await expect(updateEntry(entryId, "Too late", [])).resolves.toEqual({
+        ok: false,
+        error: "Entry not found.",
+      });
+    } finally {
+      updateManySpy.mockRestore();
+    }
+
+    const entry = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    expect(entry.name).toBe("Racing update");
   });
 });
 

@@ -115,7 +115,10 @@ describe("entry ownership", () => {
   it("does not update or reparent another user's entry", async () => {
     asUserA();
 
-    await updateEntry(entryBId, "hacked by A", []);
+    await expect(updateEntry(entryBId, "hacked by A", [])).resolves.toEqual({
+      ok: false,
+      error: "Entry not found.",
+    });
     await expect(setEntryParent(entryAId, entryBId)).resolves.toEqual({
       ok: false,
       error: "Parent entry not found.",

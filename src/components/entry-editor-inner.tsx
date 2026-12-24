@@ -92,6 +92,7 @@ const DOUBLE_TAP_DELAY_MS = 300;
 const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)"; // breakpoint lg de Tailwind
 
 class EntryTitleValidationError extends Error {}
+class EntrySaveError extends Error {}
 
 function combineSaveStatus(
   localStatus: SaveStatus,
@@ -270,7 +271,15 @@ export function EntryEditorInner({
         // existe (aparece al remontar en /entries/[id]): sin canal Yjs, lo
         // escrito durante la creación solo se conserva guardando el cuerpo
         // completo.
-        await updateEntry(currentIdRef.current, currentName, content);
+        const result = await updateEntry(
+          currentIdRef.current,
+          currentName,
+          content,
+        );
+        if (!result.ok) {
+          // Lanza para que el guardado quede pendiente y se muestre el error.
+          throw new EntrySaveError(result.error);
+        }
       }
       if (isMountedRef.current) setSaveError(null);
     } else {
@@ -301,7 +310,11 @@ export function EntryEditorInner({
   } = useDebouncedSave(performSave, {
     onError: (error) => {
       if (error instanceof EntryTitleValidationError) return;
-      setSaveError("Could not save your changes. Please try again.");
+      setSaveError(
+        error instanceof EntrySaveError
+          ? error.message
+          : "Could not save your changes. Please try again.",
+      );
     },
   });
 

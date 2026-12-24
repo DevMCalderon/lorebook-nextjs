@@ -181,10 +181,18 @@ export async function createEntry(
   return entry.id;
 }
 
+export type UpdateEntryResult =
+  | { ok: true }
+  | { ok: false; error: string };
+
 // Actualiza una ficha que ya existe con un reemplazo completo del contenido.
 // Regenera el Y.Doc y la generación para que los clientes abiertos adopten el
 // nuevo estado en vez de mezclarlo con ramas Yjs antiguas.
-export async function updateEntry(id: string, name: string, content: Block[]) {
+export async function updateEntry(
+  id: string,
+  name: string,
+  content: Block[],
+): Promise<UpdateEntryResult> {
   const userId = await requireUserId();
   const parsedName = entryTitleSchema.parse(name);
   const seeded = seedEntryDocument(content);
@@ -195,7 +203,9 @@ export async function updateEntry(id: string, name: string, content: Block[]) {
   const current = await prisma.entry.findFirst({
     where: { id, userId, deletedAt: null },
   });
-  if (!current) return;
+  if (!current) {
+    return { ok: false, error: "Entry not found." };
+  }
 
   await maybeSnapshot(
     id,
@@ -205,7 +215,7 @@ export async function updateEntry(id: string, name: string, content: Block[]) {
     current.ydoc,
   );
 
-  await prisma.entry.updateMany({
+  const { count } = await prisma.entry.updateMany({
     where: { id, userId, deletedAt: null },
     data: {
       name: parsedName || "Untitled",
@@ -216,6 +226,11 @@ export async function updateEntry(id: string, name: string, content: Block[]) {
       docGeneration: { increment: 1 },
     },
   });
+  // La ficha pudo borrarse entre la lectura y la escritura.
+  if (count === 0) {
+    return { ok: false, error: "Entry not found." };
+  }
+  return { ok: true };
 }
 
 // Guarda solo el título mediante last-write-wins; el contenido viaja por el
