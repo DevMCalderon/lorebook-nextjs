@@ -287,7 +287,17 @@ describe("entry title length", () => {
     ).rejects.toThrow();
     await expect(getEntryTitle(entryId)).resolves.toBe(astralLimitTitle);
 
+    await prisma.entry.update({
+      where: { id: entryId },
+      data: { name: "Before astral update" },
+    });
     await updateEntry(entryId, astralLimitTitle, []);
+    await expect(getEntryTitle(entryId)).resolves.toBe(astralLimitTitle);
+
+    await prisma.entry.update({
+      where: { id: entryId },
+      data: { name: "Before astral title update" },
+    });
     await updateEntryTitle(entryId, astralLimitTitle);
     await expect(getEntryTitle(entryId)).resolves.toBe(astralLimitTitle);
   });
