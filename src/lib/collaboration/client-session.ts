@@ -110,6 +110,19 @@ function getPersistenceCacheStorageKey(entryId: string): string {
   return `${PERSISTENCE_CACHE_STORAGE_PREFIX}:${entryId}`;
 }
 
+function getResetPersistenceNameForRecord(
+  entryId: string,
+  generation: number,
+  version: number,
+  record: PersistenceCacheRecord,
+): string {
+  return getResetPersistenceName(
+    entryId,
+    generation,
+    record.generation === generation ? record.version : version,
+  );
+}
+
 function parsePersistenceCacheRecord(
   value: unknown,
 ): PersistenceCacheRecord | null {
@@ -224,6 +237,43 @@ async function readDurablePersistenceCacheRecord(
     });
   } catch {
     return null;
+  } finally {
+    database?.close();
+  }
+}
+
+async function writePersistenceDocumentSnapshot(
+  databaseName: string,
+  snapshot: Uint8Array,
+): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  let database: IDBDatabase | null = null;
+  try {
+    database = await new Promise<IDBDatabase | null>((resolve) => {
+      const request = indexedDB.open(databaseName);
+      request.onupgradeneeded = () => {
+        const opened = request.result;
+        if (!opened.objectStoreNames.contains("updates")) {
+          opened.createObjectStore("updates", { autoIncrement: true });
+        }
+        if (!opened.objectStoreNames.contains("custom")) {
+          opened.createObjectStore("custom");
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+    });
+    if (!database) return;
+    const openDatabase = database;
+    await new Promise<void>((resolve) => {
+      const transaction = openDatabase.transaction("updates", "readwrite");
+      transaction.objectStore("updates").put(snapshot);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => resolve();
+      transaction.onabort = () => resolve();
+    });
+  } catch {
+    // Si IndexedDB no está disponible, la edición ya no puede recuperarse.
   } finally {
     database?.close();
   }
@@ -649,6 +699,7 @@ export class EntryCollaborationClient {
   private awareness: Awareness;
   private persistence: IndexeddbPersistence | null = null;
   private persistenceReadyPromise: Promise<void> = Promise.resolve();
+  private replacementPersistenceName: string | null = null;
 
   private version: number;
   private generation: number;
@@ -1302,43 +1353,32 @@ export class EntryCollaborationClient {
     const newDoc = createEntryYDocFromState(stateBytes);
     const nextGeneration = documentResponse.generation;
     const nextVersion = documentResponse.version;
-    // El reset estrena identidad de caché para no mezclar la semilla local
-    // antigua con el documento canónico aunque la generación no cambie. Si el
-    // puntero ya apunta a un reset más reciente de la misma generación, se
-    // reutiliza esa identidad para que la recarga no pierda ediciones locales.
-    const effectiveRecord = await writePersistenceCacheRecord(this.entryId, {
-      generation: nextGeneration,
-      version: nextVersion,
-    });
-    if (this.disposed) {
-      newDoc.destroy();
-      return;
-    }
-    const alignedWithPointer = effectiveRecord.generation === nextGeneration;
-    const persistenceName = getResetPersistenceName(
-      this.entryId,
-      nextGeneration,
-      alignedWithPointer ? effectiveRecord.version : nextVersion,
-    );
     const oldDoc = this.doc;
     const oldPersistence = this.persistence;
+    const oldPersistenceDestroyed = oldPersistence
+      ? oldPersistence.destroy().catch(() => {
+          // Si IndexedDB falla, el documento nuevo sigue siendo válido en memoria.
+        })
+      : Promise.resolve();
+    const provisionalRecord = pickNewerPersistenceRecord(
+      { generation: nextGeneration, version: nextVersion },
+      readLocalPersistenceCacheRecord(this.entryId),
+    );
+    // No se borra la base con clearDocument: es compartida entre pestañas y
+    // deleteDatabase cerraría sus conexiones activas, dejando proveedores de
+    // y-indexeddb escribiendo sobre una conexión cerrada (InvalidStateError).
 
+    // El documento se sustituye antes de esperar la persistencia: si el editor
+    // sigue ligado a oldDoc durante la espera, una edición local referencia
+    // estructuras que newDoc no tiene y Yjs la deja sin integrar.
     this.persistence = null;
-    this.doc.off("update", this.handleDocUpdate);
+    this.replacementPersistenceName = getResetPersistenceNameForRecord(
+      this.entryId,
+      nextGeneration,
+      nextVersion,
+      provisionalRecord,
+    );
     oldDoc.off("update", this.handleDocUpdate);
-
-    if (oldPersistence) {
-      try {
-        await oldPersistence.destroy();
-      } catch {
-        // Si IndexedDB falla, el documento nuevo sigue siendo válido en memoria.
-      }
-      // No se borra la base con clearDocument: es compartida entre pestañas y
-      // deleteDatabase cerraría sus conexiones activas, dejando proveedores de
-      // y-indexeddb escribiendo sobre una conexión cerrada (InvalidStateError).
-    }
-    oldDoc.destroy();
-
     this.generation = nextGeneration;
     this.version = nextVersion;
     this.doc = newDoc;
@@ -1347,12 +1387,9 @@ export class EntryCollaborationClient {
     this.dirty = false;
     this.localRevision = 0;
     this.instanceId += 1;
-    this.doc.on("update", this.handleDocUpdate);
     this.ackedStateVector = encodeYjsStateVector(newDoc);
     this.storeAckedStateVector(this.ackedStateVector);
-
-    this.persistenceReadyPromise =
-      this.startPersistenceForCurrentDoc(persistenceName);
+    this.doc.on("update", this.handleDocUpdate);
     this.setSnapshot({
       status: "synced",
       error: null,
@@ -1363,7 +1400,38 @@ export class EntryCollaborationClient {
       initialSyncComplete: true,
     });
     this.onDocumentReplaced?.(this.getBundle());
+
+    // El reset estrena identidad de caché para no mezclar la semilla local
+    // antigua con el documento canónico aunque la generación no cambie. Si el
+    // puntero ya apunta a un reset más reciente de la misma generación, se
+    // reutiliza esa identidad para que la recarga no pierda ediciones locales.
+    let effectiveRecord: PersistenceCacheRecord;
+    try {
+      effectiveRecord = await writePersistenceCacheRecord(this.entryId, {
+        generation: nextGeneration,
+        version: nextVersion,
+      });
+    } catch (error) {
+      await oldPersistenceDestroyed;
+      oldDoc.destroy();
+      if (this.disposed) return;
+      throw error;
+    }
+    await oldPersistenceDestroyed;
+    oldDoc.destroy();
+    if (this.disposed) return;
+
+    const persistenceName = getResetPersistenceNameForRecord(
+      this.entryId,
+      nextGeneration,
+      nextVersion,
+      effectiveRecord,
+    );
+    this.replacementPersistenceName = persistenceName;
+    this.persistenceReadyPromise =
+      this.startPersistenceForCurrentDoc(persistenceName);
     await this.persistenceReadyPromise;
+    this.replacementPersistenceName = null;
   }
 
   private applyPeers(peers: PresencePeer[]): void {
@@ -1404,6 +1472,12 @@ export class EntryCollaborationClient {
     this.disposed = true;
     this.detachPolling();
     this.clearDebounceTimer();
+    const recoveryPersistenceName = this.replacementPersistenceName;
+    const recoverySnapshot =
+      recoveryPersistenceName !== null && this.dirty
+        ? Y.encodeStateAsUpdate(this.doc)
+        : null;
+    this.replacementPersistenceName = null;
 
     if (typeof window !== "undefined") {
       window.removeEventListener("online", this.handleOnline);
@@ -1422,6 +1496,12 @@ export class EntryCollaborationClient {
       // La instancia pudo quedar destruida junto con el documento.
     }
     this.doc.destroy();
+    if (recoveryPersistenceName && recoverySnapshot) {
+      void writePersistenceDocumentSnapshot(
+        recoveryPersistenceName,
+        recoverySnapshot,
+      );
+    }
   }
 }
 
