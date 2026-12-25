@@ -260,7 +260,16 @@ describe("entry title length", () => {
     ).rejects.toThrow();
     await expect(getEntryTitle(entryId)).resolves.toBe(astralLimitTitle);
 
-    await updateEntryTitle(entryId, astralLimitTitle);
+    await expect(
+      updateEntryTitle(entryId, "Before astral title update"),
+    ).resolves.toEqual({ ok: true });
+    await expect(getEntryTitle(entryId)).resolves.toBe(
+      "Before astral title update",
+    );
+
+    await expect(
+      updateEntryTitle(entryId, astralLimitTitle),
+    ).resolves.toEqual({ ok: true });
     await expect(getEntryTitle(entryId)).resolves.toBe(astralLimitTitle);
   });
 
