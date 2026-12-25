@@ -154,6 +154,71 @@ describe("getEntryTitle", () => {
   });
 });
 
+describe("updateEntryTitle", () => {
+  it("returns ok when the title is saved", async () => {
+    const entryId = await createEntry("Before update result", []);
+
+    await expect(
+      updateEntryTitle(entryId, "After update result"),
+    ).resolves.toEqual({ ok: true });
+    await expect(getEntryTitle(entryId)).resolves.toBe(
+      "After update result",
+    );
+  });
+
+  it("reports when the entry is missing or soft-deleted", async () => {
+    const entryId = await createEntry("Deleted title", []);
+
+    await deleteEntry(entryId);
+
+    await expect(
+      updateEntryTitle(entryId, "Should not save"),
+    ).resolves.toEqual({ ok: false, error: "Entry not found." });
+    await expect(
+      updateEntryTitle(randomUUID(), "Missing title"),
+    ).resolves.toEqual({ ok: false, error: "Entry not found." });
+
+    const deletedEntry = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+      select: { name: true, deletedAt: true },
+    });
+    expect(deletedEntry.name).toBe("Deleted title");
+    expect(deletedEntry.deletedAt).not.toBeNull();
+  });
+
+  it("reports when the entry is deleted between the read and the write", async () => {
+    const entryId = await createEntry("Racing title", []);
+
+    const realUpdateMany = prisma.entry.updateMany.bind(prisma.entry);
+    const updateManySpy = vi
+      .spyOn(prisma.entry, "updateMany")
+      .mockImplementationOnce((args) => {
+        const entryDeletion = realUpdateMany({
+          where: { id: entryId },
+          data: { deletedAt: new Date(), deletedBatchId: entryId },
+        });
+
+        return entryDeletion.then(() => realUpdateMany(args)) as ReturnType<
+          typeof realUpdateMany
+        >;
+      });
+
+    try {
+      await expect(
+        updateEntryTitle(entryId, "Lost title"),
+      ).resolves.toEqual({ ok: false, error: "Entry not found." });
+    } finally {
+      updateManySpy.mockRestore();
+    }
+
+    const entry = await prisma.entry.findUniqueOrThrow({
+      where: { id: entryId },
+    });
+    expect(entry.name).toBe("Racing title");
+    expect(entry.deletedAt).not.toBeNull();
+  });
+});
+
 describe("entry title length", () => {
   const maxLengthTitle = "a".repeat(MAX_ENTRY_TITLE_LENGTH);
   const tooLongTitle = "a".repeat(MAX_ENTRY_TITLE_LENGTH + 1);

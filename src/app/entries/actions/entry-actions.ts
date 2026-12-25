@@ -181,9 +181,16 @@ export async function createEntry(
   return entry.id;
 }
 
+export type UpdateEntryTitleResult =
+  | { ok: true }
+  | { ok: false; error: string };
+
 // Guarda solo el título mediante last-write-wins; el contenido viaja por el
 // endpoint de sincronización Yjs para no pisar ediciones concurrentes.
-export async function updateEntryTitle(id: string, name: string) {
+export async function updateEntryTitle(
+  id: string,
+  name: string,
+): Promise<UpdateEntryTitleResult> {
   const userId = await requireUserId();
   const entryId = entryIdSchema.parse(id);
   const parsedName = entryTitleSchema.parse(name);
@@ -191,7 +198,9 @@ export async function updateEntryTitle(id: string, name: string) {
   const current = await prisma.entry.findFirst({
     where: { id: entryId, userId, deletedAt: null },
   });
-  if (!current) return;
+  if (!current) {
+    return { ok: false, error: "Entry not found." };
+  }
 
   await maybeSnapshot(
     entryId,
@@ -201,10 +210,15 @@ export async function updateEntryTitle(id: string, name: string) {
     current.ydoc,
   );
 
-  await prisma.entry.updateMany({
+  const { count } = await prisma.entry.updateMany({
     where: { id: entryId, userId, deletedAt: null },
     data: { name: parsedName || "Untitled" },
   });
+  // La ficha pudo borrarse entre la lectura y la escritura.
+  if (count === 0) {
+    return { ok: false, error: "Entry not found." };
+  }
+  return { ok: true };
 }
 
 export async function setEntryParent(id: string, parentId: string | null) {

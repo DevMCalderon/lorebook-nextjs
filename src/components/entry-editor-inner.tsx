@@ -87,6 +87,7 @@ const DOUBLE_TAP_DELAY_MS = 300;
 const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)"; // breakpoint lg de Tailwind
 
 class EntryTitleValidationError extends Error {}
+class EntrySaveError extends Error {}
 
 function combineSaveStatus(
   localStatus: SaveStatus,
@@ -209,7 +210,11 @@ export function EntryEditorInner({
     }
     const localNameRevision = localEntryNameRevisionRef.current;
 
-    await updateEntryTitle(entryId, currentName);
+    const titleUpdateResult = await updateEntryTitle(entryId, currentName);
+    if (!titleUpdateResult.ok) {
+      // Lanza para que el guardado quede pendiente y se muestre el error.
+      throw new EntrySaveError(titleUpdateResult.error);
+    }
 
     // Cualquier título remoto observado hasta aquí pudo leerse antes de
     // esta escritura; la lectura fresca decide qué quedó en el servidor.
@@ -259,7 +264,11 @@ export function EntryEditorInner({
   } = useDebouncedSave(performSave, {
     onError: (error) => {
       if (error instanceof EntryTitleValidationError) return;
-      setSaveError("Could not save your changes. Please try again.");
+      setSaveError(
+        error instanceof EntrySaveError
+          ? error.message
+          : "Could not save your changes. Please try again.",
+      );
     },
   });
 
@@ -275,7 +284,8 @@ export function EntryEditorInner({
   useRegisterNavigationGuard({
     isDirty: hasPendingEditorChanges,
     flush: flushForNavigation,
-    onError: setSaveError,
+    // El guardado ya reportó un error concreto; no lo tapamos con el genérico.
+    onError: (message) => setSaveError((current) => current ?? message),
   });
 
   const editor = useAppBlockNoteEditor({

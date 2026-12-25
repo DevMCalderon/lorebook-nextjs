@@ -263,6 +263,43 @@ test("entry saves before navigating from the navbar", async ({ page }) => {
   }
 });
 
+test("reports a deleted entry instead of creating another one", async ({
+  page,
+}) => {
+  const entryName = `E2E deleted title ${Date.now()}`;
+  const attemptedName = `${entryName} edited`;
+  const entryId = await createEntryFixture(entryName);
+
+  try {
+    await page.goto(`/entries/${entryId}`);
+
+    const nameInput = page.locator('input[title="Document title"]');
+    await expect(nameInput).toHaveValue(entryName);
+
+    // Otra pestaña manda la ficha a la papelera mientras el editor sigue abierto.
+    await database?.query(
+      `UPDATE "Entry" SET "deletedAt" = NOW(), "deletedBatchId" = "id" WHERE "id" = $1`,
+      [entryId],
+    );
+
+    await nameInput.fill(attemptedName);
+    await page.getByRole("button", { name: "Add new" }).click();
+
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Entry not found." }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/entries/${entryId}$`));
+
+    const entryResult = await database?.query(
+      `SELECT "name" FROM "Entry" WHERE "id" = $1`,
+      [entryId],
+    );
+    expect(entryResult?.rows[0].name).toBe(entryName);
+  } finally {
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+  }
+});
+
 test("entry title enforces the 100 character limit and flags legacy long titles", async ({
   page,
 }) => {
