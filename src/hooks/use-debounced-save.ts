@@ -98,17 +98,28 @@ export function useDebouncedSave(
     }, delay);
   }, [clearTimer, delay, runSave]);
 
+  const hasPendingChanges = useCallback(
+    () =>
+      pendingRef.current ||
+      timeoutRef.current !== null ||
+      inFlightRef.current !== null,
+    [],
+  );
+
   // Fuerza el guardado pendiente. Se usa al cerrar la ventana para no perder
   // lo último que se escribió. Si falla, el error se propaga para que quien
   // cierre pueda mantener la ventana abierta y avisar al usuario.
   const flush = useCallback(async () => {
-    if (inFlightRef.current) {
-      await inFlightRef.current;
+    // El usuario puede seguir editando mientras se guarda; repetimos hasta que
+    // no quede nada pendiente. Si un guardado falla, se propaga y no se navega.
+    while (hasPendingChanges()) {
+      if (inFlightRef.current) {
+        await inFlightRef.current;
+      } else {
+        await runSave();
+      }
     }
-
-    if (!pendingRef.current && !timeoutRef.current) return;
-    await runSave();
-  }, [runSave]);
+  }, [hasPendingChanges, runSave]);
 
   // Si el usuario intenta cerrar la pestaña con cambios sin guardar, el
   // navegador muestra su aviso nativo. Es la única forma fiable de no perder
@@ -153,5 +164,5 @@ export function useDebouncedSave(
     };
   }, [clearTimer]);
 
-  return { status, scheduleSave, flush };
+  return { status, scheduleSave, flush, hasPendingChanges };
 }

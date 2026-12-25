@@ -261,6 +261,7 @@ export function EntryEditorInner({
     status: localSaveStatus,
     scheduleSave,
     flush: flushLocalSave,
+    hasPendingChanges: hasPendingLocalSave,
   } = useDebouncedSave(performSave, {
     onError: (error) => {
       if (error instanceof EntryTitleValidationError) return;
@@ -273,9 +274,30 @@ export function EntryEditorInner({
   });
 
   const flushForNavigation = useCallback(async () => {
-    await flushLocalSave();
-    await flushCollaboration();
-  }, [flushLocalSave, flushCollaboration]);
+    const throwIfUnmounted = () => {
+      if (!isMountedRef.current) {
+        throw new Error("Editor is no longer mounted");
+      }
+    };
+
+    throwIfUnmounted();
+    // El título y el contenido pueden cambiar durante cualquiera de los dos
+    // guardados; repetimos hasta que ambos queden sin cambios pendientes.
+    do {
+      await flushLocalSave();
+      throwIfUnmounted();
+      await flushCollaboration();
+      throwIfUnmounted();
+    } while (
+      hasPendingLocalSave() ||
+      (getLatestSnapshot()?.hasPendingChanges ?? false)
+    );
+  }, [
+    flushLocalSave,
+    flushCollaboration,
+    hasPendingLocalSave,
+    getLatestSnapshot,
+  ]);
 
   const hasPendingEditorChanges =
     hasPendingSave(localSaveStatus) ||

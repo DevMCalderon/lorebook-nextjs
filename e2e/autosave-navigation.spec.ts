@@ -93,7 +93,11 @@ async function createEntryFixture(name: string): Promise<string> {
   return entryId;
 }
 
-async function holdCreateAndFailNextTitleSave(page: Page, entryId: string) {
+async function holdCreateAndFailNextTitleSave(
+  page: Page,
+  entryId: string,
+  { holdFirstTitleSave = false }: { holdFirstTitleSave?: boolean } = {},
+) {
   let markCreateStarted = () => {};
   const createStarted = new Promise<void>((resolve) => {
     markCreateStarted = resolve;
@@ -102,8 +106,22 @@ async function holdCreateAndFailNextTitleSave(page: Page, entryId: string) {
   const createCanFinish = new Promise<void>((resolve) => {
     releaseCreate = resolve;
   });
+  let markFirstTitleSaveStarted = () => {};
+  const firstTitleSaveStarted = new Promise<void>((resolve) => {
+    markFirstTitleSaveStarted = resolve;
+  });
+  let releaseFirstTitleSave = () => {};
+  const firstTitleSaveCanFinish = new Promise<void>((resolve) => {
+    releaseFirstTitleSave = resolve;
+  });
   let postCount = 0;
   let abortNextTitlePost = false;
+  let shouldHoldFirstTitleSave = holdFirstTitleSave;
+  let heldTitleActionId: string | null = null;
+  let abortTitleActionId: string | null = null;
+
+  const getActionId = (headers: Record<string, string>) =>
+    headers["next-action"] ?? headers["Next-Action"] ?? null;
 
   const entryRouteMatcher = (url: URL) =>
     url.pathname === `/entries/${entryId}`;
@@ -113,12 +131,29 @@ async function holdCreateAndFailNextTitleSave(page: Page, entryId: string) {
       return;
     }
 
+    const actionId = getActionId(route.request().headers());
     postCount += 1;
     if (postCount === 1) {
       markCreateStarted();
       await createCanFinish;
-      abortNextTitlePost = true;
+      if (!holdFirstTitleSave) abortNextTitlePost = true;
       await route.continue();
+      return;
+    }
+
+    if (shouldHoldFirstTitleSave) {
+      shouldHoldFirstTitleSave = false;
+      heldTitleActionId = actionId;
+      markFirstTitleSaveStarted();
+      await firstTitleSaveCanFinish;
+      abortTitleActionId = heldTitleActionId;
+      await route.continue();
+      return;
+    }
+
+    if (abortTitleActionId && actionId === abortTitleActionId) {
+      abortTitleActionId = null;
+      await route.abort("failed");
       return;
     }
 
@@ -134,6 +169,8 @@ async function holdCreateAndFailNextTitleSave(page: Page, entryId: string) {
   return {
     createStarted,
     releaseCreate,
+    firstTitleSaveStarted,
+    releaseFirstTitleSave,
     unroute: () => page.unroute(entryRouteMatcher),
   };
 }
@@ -698,5 +735,96 @@ test("creates another child when the pending entry was deleted before retry", as
       entryId,
     ]);
     await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+  }
+});
+
+test("keeps the editor when changes typed during the final save cannot be saved", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+
+  const entryName = `E2E final save race ${Date.now()}`;
+  const firstEditedName = `${entryName} edited`;
+  const finalEditedName = `${entryName} final`;
+  const entryId = await createEntryFixture(entryName);
+  const {
+    createStarted,
+    releaseCreate,
+    firstTitleSaveStarted,
+    releaseFirstTitleSave,
+    unroute,
+  } = await holdCreateAndFailNextTitleSave(page, entryId, {
+    holdFirstTitleSave: true,
+  });
+
+  try {
+    await page.goto(`/entries/${entryId}`);
+
+    const nameInput = page.locator('input[title="Document title"]');
+    await expect(nameInput).toHaveValue(entryName);
+
+    const addChildButton = page.getByRole("button", {
+      name: `Add child of ${entryName}`,
+    });
+    await addChildButton.click();
+    await createStarted;
+
+    // Edit during creation so the creation flow has to flush this title.
+    await nameInput.fill(firstEditedName);
+    releaseCreate();
+    await firstTitleSaveStarted;
+
+    // Edit again while that title save is still in flight.
+    await nameInput.fill(finalEditedName);
+    releaseFirstTitleSave();
+
+    await expect(
+      page.getByRole("alert").filter({
+        hasText: "Could not save your changes. Please try again.",
+      }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/entries/${entryId}$`));
+
+    const childrenAfterFailure = await database?.query(
+      `SELECT COUNT(*)::int AS count FROM "Entry" WHERE "parentId" = $1`,
+      [entryId],
+    );
+    expect(childrenAfterFailure?.rows[0].count).toBe(1);
+
+    // Retry reuses the created child and saves the latest title before leaving.
+    await addChildButton.click();
+    await page.waitForURL(
+      (url) =>
+        /^\/entries\/[^/]+$/.test(url.pathname) &&
+        url.pathname !== `/entries/${entryId}`,
+      { timeout: 15_000 },
+    );
+
+    const childrenAfterRetry = await database?.query(
+      `SELECT "id" FROM "Entry" WHERE "parentId" = $1 AND "deletedAt" IS NULL`,
+      [entryId],
+    );
+    expect(childrenAfterRetry?.rows).toHaveLength(1);
+    expect(new URL(page.url()).pathname).toBe(
+      `/entries/${childrenAfterRetry?.rows[0].id}`,
+    );
+
+    const parentResult = await database?.query(
+      `SELECT "name" FROM "Entry" WHERE "id" = $1`,
+      [entryId],
+    );
+    expect(parentResult?.rows[0].name).toBe(finalEditedName);
+  } finally {
+    releaseCreate();
+    releaseFirstTitleSave();
+    await unroute();
+    await database?.query(
+      `UPDATE "Entry" SET "deletedAt" = NOW(), "deletedBatchId" = "id" WHERE "parentId" = $1`,
+      [entryId],
+    );
+    await database?.query(
+      `UPDATE "Entry" SET "deletedAt" = NOW(), "deletedBatchId" = "id" WHERE "id" = $1`,
+      [entryId],
+    );
   }
 });
