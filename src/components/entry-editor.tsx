@@ -17,9 +17,9 @@ export type ParentCandidate = {
 };
 
 type Props = {
-  entryId?: string;
-  initialName?: string;
-  initialContent?: Block[];
+  entryId: string;
+  initialName: string;
+  initialContent: Block[];
   initialYdocState?: string | null;
   initialDocVersion?: number;
   initialDocGeneration?: number;
@@ -33,7 +33,5 @@ type Props = {
 };
 
 export function EntryEditor(props: Props) {
-  return (
-    <EntryEditorInner key={props.entryId ?? "new"} {...props} />
-  );
+  return <EntryEditorInner key={props.entryId} {...props} />;
 }

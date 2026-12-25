@@ -12,51 +12,98 @@ async function hideNextDevTools(page: Page) {
   });
 }
 
-test("desktop shows the entry explorer open by default and can collapse it", async ({
-  page,
-}) => {
-  await page.goto("/entries/new");
-  await hideNextDevTools(page);
+test.describe("entry editor explorer", function () {
+  const entryId = randomUUID();
+  const entryName = `E2E explorer entry ${Date.now()}`;
+  let database: Client | undefined;
 
-  const panel = page.getByRole("complementary", { name: "Entry explorer" });
-  await expect(panel).toBeVisible({ timeout: 15000 });
-  await expect(
-    page.getByRole("button", { name: "Open entry explorer" }),
-  ).toBeHidden();
+  test.beforeAll(async function () {
+    database = await connectTestDatabase();
 
-  await page
-    .getByRole("button", { name: "Collapse entry explorer" })
-    .click();
-
-  await expect(panel).toBeHidden();
-
-  const reopenButton = page.getByRole("button", {
-    name: "Open entry explorer",
+    await database.query(
+      `INSERT INTO "Entry" ("id", "userId", "name", "type", "content", "plainText", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, NOW())`,
+      [
+        entryId,
+        TEST_USER_A_ID,
+        entryName,
+        "character",
+        JSON.stringify([
+          {
+            id: randomUUID(),
+            type: "paragraph",
+            props: {
+              backgroundColor: "default",
+              textColor: "default",
+              textAlignment: "left",
+            },
+            content: [{ type: "text", text: "Explorer fixture", styles: {} }],
+            children: [],
+          },
+        ]),
+        "Explorer fixture",
+      ],
+    );
   });
-  await expect(reopenButton).toBeVisible();
 
-  await reopenButton.click();
-  await expect(panel).toBeVisible();
-});
+  test.afterAll(async function () {
+    if (!database) {
+      return;
+    }
 
-test("mobile keeps the floating button and the entry explorer Sheet", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/entries/new");
-  await hideNextDevTools(page);
-
-  await expect(
-    page.getByRole("complementary", { name: "Entry explorer" }),
-  ).toBeHidden();
-
-  const openButton = page.getByRole("button", {
-    name: "Open entry explorer",
+    try {
+      await database.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+    } finally {
+      await database.end();
+    }
   });
-  await expect(openButton).toBeVisible({ timeout: 15000 });
 
-  await openButton.click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  test("desktop shows the entry explorer open by default and can collapse it", async ({
+    page,
+  }) => {
+    await page.goto(`/entries/${entryId}`);
+    await hideNextDevTools(page);
+
+    const panel = page.getByRole("complementary", { name: "Entry explorer" });
+    await expect(panel).toBeVisible({ timeout: 15000 });
+    await expect(
+      page.getByRole("button", { name: "Open entry explorer" }),
+    ).toBeHidden();
+
+    await page
+      .getByRole("button", { name: "Collapse entry explorer" })
+      .click();
+
+    await expect(panel).toBeHidden();
+
+    const reopenButton = page.getByRole("button", {
+      name: "Open entry explorer",
+    });
+    await expect(reopenButton).toBeVisible();
+
+    await reopenButton.click();
+    await expect(panel).toBeVisible();
+  });
+
+  test("mobile keeps the floating button and the entry explorer Sheet", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/entries/${entryId}`);
+    await hideNextDevTools(page);
+
+    await expect(
+      page.getByRole("complementary", { name: "Entry explorer" }),
+    ).toBeHidden();
+
+    const openButton = page.getByRole("button", {
+      name: "Open entry explorer",
+    });
+    await expect(openButton).toBeVisible({ timeout: 15000 });
+
+    await openButton.click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
 });
 
 test.describe("content search", function () {

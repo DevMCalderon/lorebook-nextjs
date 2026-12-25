@@ -13,8 +13,9 @@ import {
 } from "lucide-react";
 import { deleteEntry } from "@/app/entries/actions/entry-actions";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { CreateEntryButton } from "@/components/create-entry-button";
 import type { EntryListItem } from "@/lib/entry-tree";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
   DropdownMenu,
@@ -104,19 +105,13 @@ export function EntryRow({
           </div>
         </Card>
       </GuardedLink>
-      <Button
-        variant="ghost"
-        size="icon"
-        nativeButton={false}
-        className="shrink-0 button"
+      <CreateEntryButton
+        parentId={node.id}
         title={`Add child of ${node.name}`}
-        aria-label={`Add child of ${node.name}`}
-        render={
-          <GuardedLink href={`/entries/new?parentId=${node.id}`}>
-            <FilePlusCorner className="size-4" />
-          </GuardedLink>
-        }
-      />
+        className="shrink-0 button"
+      >
+        <FilePlusCorner className="size-4" />
+      </CreateEntryButton>
       <DropdownMenu>
         <DropdownMenuTrigger
           className={cn(

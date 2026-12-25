@@ -10,7 +10,7 @@ import {
   getEntryTitle,
   searchEntriesByContent,
   setEntryParent,
-  updateEntry,
+  updateEntryTitle,
 } from "./entry-actions";
 import {
   createFragment,
@@ -115,10 +115,7 @@ describe("entry ownership", () => {
   it("does not update or reparent another user's entry", async () => {
     asUserA();
 
-    await expect(updateEntry(entryBId, "hacked by A", [])).resolves.toEqual({
-      ok: false,
-      error: "Entry not found.",
-    });
+    await updateEntryTitle(entryBId, "hacked by A");
     await expect(setEntryParent(entryAId, entryBId)).resolves.toEqual({
       ok: false,
       error: "Parent entry not found.",

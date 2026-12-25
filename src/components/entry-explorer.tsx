@@ -1,7 +1,6 @@
-import { GuardedLink } from "@/components/navigation-guard";
 import type { ReactNode } from "react";
 import { FileText, Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { CreateEntryButton } from "@/components/create-entry-button";
 import { EntryList } from "@/components/entry-list";
 import type { EntryListItem } from "@/lib/entry-tree";
 
@@ -25,19 +24,9 @@ export function EntryExplorer({
           <FileText className="size-4" /> Entries
         </h1>
         <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Add new"
-            title="Add new"
-            nativeButton={false}
-            className="button"
-            render={
-              <GuardedLink href="/entries/new">
-                <Plus className="size-4" />
-              </GuardedLink>
-            }
-          />
+          <CreateEntryButton title="Add new" className="button">
+            <Plus className="size-4" />
+          </CreateEntryButton>
           {headerAction}
         </div>
       </div>

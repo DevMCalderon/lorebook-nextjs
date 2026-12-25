@@ -14,7 +14,6 @@ import { decodeBase64 } from "@/lib/collaboration/protocol";
 import {
   createPresenceIdentity,
   getDeviceLabel,
-  type PresenceIdentity,
 } from "@/lib/collaboration/presence";
 
 const SESSION_ID_STORAGE_KEY = "lorebook-collaboration-session-id";
@@ -53,7 +52,7 @@ export type HookCollaborationSettings = {
 };
 
 type Options = {
-  entryId: string | null;
+  entryId: string;
   initialYdocState: string | null;
   initialContent?: Block[];
   initialVersion: number;
@@ -64,7 +63,7 @@ type Options = {
 };
 
 // La sesión se crea una vez por entry: EntryEditor remonta el editor cuando
-// cambia el entryId (por ejemplo al pasar de /entries/new a /entries/[id]).
+// cambia el entryId.
 export function useCollaborativeEntry({
   entryId,
   initialYdocState,
@@ -78,9 +77,7 @@ export function useCollaborativeEntry({
   const [replacementBundle, setReplacementBundle] =
     useState<DocumentBundle | null>(null);
 
-  const [client] = useState<EntryCollaborationClient | null>(() => {
-    if (!entryId) return null;
-
+  const [client] = useState(() => {
     const identity = createPresenceIdentity({
       accountName,
       deviceLabel: getDeviceLabel(
@@ -108,13 +105,11 @@ export function useCollaborativeEntry({
   });
 
   const [snapshot, setSnapshot] = useState<CollaborationSnapshot | null>(() =>
-    client ? client.getSnapshot() : null,
+    client.getSnapshot(),
   );
   const snapshotRef = useRef<CollaborationSnapshot | null>(snapshot);
 
   useEffect(() => {
-    if (!client) return;
-
     const unsubscribe = client.subscribe((nextSnapshot) => {
       snapshotRef.current = nextSnapshot;
       setSnapshot(nextSnapshot);
@@ -126,37 +121,31 @@ export function useCollaborativeEntry({
     };
   }, [client]);
 
-  const identity: PresenceIdentity | null = client
-    ? client.getIdentity()
-    : null;
-  const bundle: DocumentBundle | null =
-    replacementBundle ?? client?.getBundle() ?? null;
+  const identity = client.getIdentity();
+  const bundle: DocumentBundle = replacementBundle ?? client.getBundle();
 
-  const collaboration: HookCollaborationSettings | null =
-    bundle && identity
-      ? {
-          doc: bundle.doc,
-          awareness: bundle.awareness,
-          user: {
-            id: identity.sessionId,
-            name: identity.name,
-            color: identity.color,
-          },
-        }
-      : null;
+  const collaboration: HookCollaborationSettings = {
+    doc: bundle.doc,
+    awareness: bundle.awareness,
+    user: {
+      id: identity.sessionId,
+      name: identity.name,
+      color: identity.color,
+    },
+  };
 
   return {
     collaboration,
     snapshot,
     getLatestSnapshot: () => snapshotRef.current,
     confirmServerEntryName: (entryName: string) => {
-      client?.confirmServerEntryName(entryName);
+      client.confirmServerEntryName(entryName);
     },
     flush: async () => {
-      await client?.flush();
+      await client.flush();
     },
     retry: async () => {
-      await client?.retry();
+      await client.retry();
     },
   };
 }

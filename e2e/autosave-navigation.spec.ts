@@ -317,11 +317,21 @@ test("entry title enforces the 100 character limit and flags legacy long titles"
 
 test("a new entry is created before navigating away", async ({ page }) => {
   const entryName = `E2E guard new entry ${Date.now()}`;
+  let entryId: string | null = null;
 
   try {
-    await page.goto("/entries/new");
+    await page.goto("/");
+    await page.getByRole("button", { name: "Add new" }).click();
+
+    await page.waitForURL(
+      (url) => /^\/entries\/[^/]+$/.test(url.pathname),
+      { timeout: 15_000 },
+    );
+    entryId = new URL(page.url()).pathname.split("/").pop() ?? null;
+    expect(entryId).not.toBeNull();
 
     const nameInput = page.locator('input[title="Document title"]');
+    await expect(nameInput).toHaveValue("Untitled");
     await nameInput.fill(entryName);
 
     const editor = page.locator(".bn-editor");
@@ -332,31 +342,45 @@ test("a new entry is created before navigating away", async ({ page }) => {
 
     await expect(page).toHaveURL(/\/$/);
 
-    const entryResult = await database?.query(
-      `SELECT "id", "plainText" FROM "Entry" WHERE "name" = $1`,
-      [entryName],
-    );
-    expect(entryResult?.rowCount).toBe(1);
-    expect(entryResult?.rows[0].plainText).toContain("Draft text");
-
-    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [
-      entryResult?.rows[0].id,
-    ]);
-  } catch (error) {
-    await database?.query(`DELETE FROM "Entry" WHERE "name" = $1`, [
-      entryName,
-    ]);
-    throw error;
+    await expect
+      .poll(
+        async () => {
+          const entryResult = await database?.query(
+            `SELECT "name", "plainText" FROM "Entry" WHERE "id" = $1`,
+            [entryId],
+          );
+          const row = entryResult?.rows[0];
+          return row
+            ? row.name === entryName &&
+                String(row.plainText).includes("Draft text")
+            : false;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+  } finally {
+    if (!entryId) {
+      const match = /^\/entries\/([^/]+)$/.exec(
+        new URL(page.url()).pathname,
+      );
+      entryId = match?.[1] ?? null;
+    }
+    if (entryId) {
+      await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+    } else {
+      await database?.query(`DELETE FROM "Entry" WHERE "name" = $1`, [
+        entryName,
+      ]);
+    }
   }
 });
 
-test("keeps edits typed while a new entry is still being created", async ({
+test("waits for creation and keeps edits typed right after opening", async ({
   page,
 }) => {
   test.setTimeout(90_000);
 
   const entryName = `E2E pending create ${Date.now()}`;
-  const newEntryPath = "/entries/new";
 
   let markCreateStarted = () => {};
   const createStarted = new Promise<void>((resolve) => {
@@ -366,24 +390,39 @@ test("keeps edits typed while a new entry is still being created", async ({
   const createCanFinish = new Promise<void>((resolve) => {
     releaseCreate = resolve;
   });
-  let holdsNextPost = true;
+  let holdsNextCreate = true;
 
-  // Retenemos la respuesta de la creación para poder escribir mientras la
-  // ficha ya no tiene id local pero su editor colaborativo aún no existe.
-  const createRouteMatcher = (url: URL) => url.pathname === newEntryPath;
+  // Retenemos la Server Action que crea la ficha para comprobar el estado
+  // pendiente del botón y que abrir el editor ocurre solo cuando ya hay id.
+  const createRouteMatcher = (url: URL) => url.pathname === "/";
   await page.route(createRouteMatcher, async (route) => {
-    if (!holdsNextPost || route.request().method() !== "POST") {
+    if (!holdsNextCreate || route.request().method() !== "POST") {
       await route.continue();
       return;
     }
-    holdsNextPost = false;
+    holdsNextCreate = false;
     markCreateStarted();
     await createCanFinish;
     await route.continue();
   });
 
+  let entryId: string | null = null;
   try {
-    await page.goto(newEntryPath);
+    await page.goto("/");
+
+    const addButton = page.getByRole("button", { name: "Add new" });
+    await addButton.click();
+    await createStarted;
+
+    await expect(addButton).toBeDisabled();
+    await expect(addButton).toHaveAttribute("aria-busy", "true");
+
+    releaseCreate();
+    await page.waitForURL((url) => /^\/entries\/[^/]+$/.test(url.pathname), {
+      timeout: 15_000,
+    });
+    entryId = new URL(page.url()).pathname.split("/").pop() ?? null;
+    expect(entryId).not.toBeNull();
 
     const nameInput = page.locator('input[title="Document title"]');
     await nameInput.fill(entryName);
@@ -392,34 +431,46 @@ test("keeps edits typed while a new entry is still being created", async ({
     await editor.click();
     await page.keyboard.type("Draft text");
 
-    await createStarted;
-    await page.keyboard.type(" typed while creating");
-
-    // El guard debe esperar la creación y guardar también lo escrito después.
-    await page.getByRole("link", { name: "Go to homepage" }).click();
-    await page.waitForTimeout(500);
-    await expect(page).toHaveURL(/\/entries\/new$/);
-
-    releaseCreate();
-    await expect(page).toHaveURL(/\/$/, { timeout: 15_000 });
-
     await expect
       .poll(
         async () => {
           const entryResult = await database?.query(
-            `SELECT "plainText" FROM "Entry" WHERE "name" = $1`,
-            [entryName],
+            `SELECT "plainText" FROM "Entry" WHERE "id" = $1`,
+            [entryId],
           );
           return entryResult?.rows[0]?.plainText ?? null;
         },
         { timeout: 15_000 },
       )
-      .toContain("typed while creating");
+      .toContain("Draft text");
+
+    await expect
+      .poll(
+        async () => {
+          const entryResult = await database?.query(
+            `SELECT "name" FROM "Entry" WHERE "id" = $1`,
+            [entryId],
+          );
+          return entryResult?.rows[0]?.name ?? null;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(entryName);
   } finally {
     releaseCreate();
     await page.unroute(createRouteMatcher);
-    await database?.query(`DELETE FROM "Entry" WHERE "name" = $1`, [
-      entryName,
-    ]);
+    if (!entryId) {
+      const match = /^\/entries\/([^/]+)$/.exec(
+        new URL(page.url()).pathname,
+      );
+      entryId = match?.[1] ?? null;
+    }
+    if (entryId) {
+      await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+    } else {
+      await database?.query(`DELETE FROM "Entry" WHERE "name" = $1`, [
+        entryName,
+      ]);
+    }
   }
 });
