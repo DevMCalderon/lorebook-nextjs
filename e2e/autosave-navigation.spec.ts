@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { Client } from "pg";
 import { connectTestDatabase } from "../test-support/testDatabase";
 import { TEST_USER_A_ID } from "./test-users";
@@ -91,6 +91,51 @@ async function createEntryFixture(name: string): Promise<string> {
   );
 
   return entryId;
+}
+
+async function holdCreateAndFailNextTitleSave(page: Page, entryId: string) {
+  let markCreateStarted = () => {};
+  const createStarted = new Promise<void>((resolve) => {
+    markCreateStarted = resolve;
+  });
+  let releaseCreate = () => {};
+  const createCanFinish = new Promise<void>((resolve) => {
+    releaseCreate = resolve;
+  });
+  let postCount = 0;
+  let abortNextTitlePost = false;
+
+  const entryRouteMatcher = (url: URL) =>
+    url.pathname === `/entries/${entryId}`;
+  await page.route(entryRouteMatcher, async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+
+    postCount += 1;
+    if (postCount === 1) {
+      markCreateStarted();
+      await createCanFinish;
+      abortNextTitlePost = true;
+      await route.continue();
+      return;
+    }
+
+    if (abortNextTitlePost) {
+      abortNextTitlePost = false;
+      await route.abort("failed");
+      return;
+    }
+
+    await route.continue();
+  });
+
+  return {
+    createStarted,
+    releaseCreate,
+    unroute: () => page.unroute(entryRouteMatcher),
+  };
 }
 
 async function openScene(
@@ -509,5 +554,149 @@ test("waits for creation and keeps edits typed right after opening", async ({
         entryName,
       ]);
     }
+  }
+});
+
+test("keeps the editor when changes made during creation cannot be saved", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+
+  const entryName = `E2E creation race ${Date.now()}`;
+  const attemptedName = `${entryName} edited`;
+  const entryId = await createEntryFixture(entryName);
+  const { createStarted, releaseCreate, unroute } =
+    await holdCreateAndFailNextTitleSave(page, entryId);
+
+  try {
+    await page.goto(`/entries/${entryId}`);
+
+    const nameInput = page.locator('input[title="Document title"]');
+    await expect(nameInput).toHaveValue(entryName);
+
+    const addChildButton = page.getByRole("button", {
+      name: `Add child of ${entryName}`,
+    });
+    await addChildButton.click();
+    await createStarted;
+
+    // El editor actual sigue admitiendo cambios mientras se crea la hija.
+    await nameInput.fill(attemptedName);
+    releaseCreate();
+
+    await expect(
+      page.getByRole("alert").filter({
+        hasText: "Could not save your changes. Please try again.",
+      }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/entries/${entryId}$`));
+
+    const childrenAfterFailure = await database?.query(
+      `SELECT COUNT(*)::int AS count FROM "Entry" WHERE "parentId" = $1`,
+      [entryId],
+    );
+    expect(childrenAfterFailure?.rows[0].count).toBe(1);
+
+    // El reintento reutiliza el id creado en vez de crear otra ficha hija.
+    await addChildButton.click();
+
+    await page.waitForURL(
+      (url) =>
+        /^\/entries\/[^/]+$/.test(url.pathname) &&
+        url.pathname !== `/entries/${entryId}`,
+      { timeout: 15_000 },
+    );
+
+    const childrenAfterRetry = await database?.query(
+      `SELECT "id" FROM "Entry" WHERE "parentId" = $1 AND "deletedAt" IS NULL`,
+      [entryId],
+    );
+    expect(childrenAfterRetry?.rows).toHaveLength(1);
+    expect(new URL(page.url()).pathname).toBe(
+      `/entries/${childrenAfterRetry?.rows[0].id}`,
+    );
+
+    const parentResult = await database?.query(
+      `SELECT "name" FROM "Entry" WHERE "id" = $1`,
+      [entryId],
+    );
+    expect(parentResult?.rows[0].name).toBe(attemptedName);
+  } finally {
+    releaseCreate();
+    await unroute();
+    await database?.query(`DELETE FROM "Entry" WHERE "parentId" = $1`, [
+      entryId,
+    ]);
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
+  }
+});
+
+test("creates another child when the pending entry was deleted before retry", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+
+  const entryName = `E2E deleted pending child ${Date.now()}`;
+  const attemptedName = `${entryName} edited`;
+  const entryId = await createEntryFixture(entryName);
+  const { createStarted, releaseCreate, unroute } =
+    await holdCreateAndFailNextTitleSave(page, entryId);
+
+  try {
+    await page.goto(`/entries/${entryId}`);
+
+    const nameInput = page.locator('input[title="Document title"]');
+    await expect(nameInput).toHaveValue(entryName);
+
+    const addChildButton = page.getByRole("button", {
+      name: `Add child of ${entryName}`,
+    });
+    await addChildButton.click();
+    await createStarted;
+
+    await nameInput.fill(attemptedName);
+    releaseCreate();
+
+    await expect(
+      page.getByRole("alert").filter({
+        hasText: "Could not save your changes. Please try again.",
+      }),
+    ).toBeVisible();
+
+    const createdChildResult = await database?.query(
+      `SELECT "id" FROM "Entry" WHERE "parentId" = $1`,
+      [entryId],
+    );
+    const deletedChildId = createdChildResult?.rows[0]?.id as string | undefined;
+    expect(deletedChildId).toBeTruthy();
+
+    await database?.query(
+      `UPDATE "Entry" SET "deletedAt" = NOW(), "deletedBatchId" = "id" WHERE "id" = $1`,
+      [deletedChildId],
+    );
+
+    await addChildButton.click();
+    await page.waitForURL(
+      (url) =>
+        /^\/entries\/[^/]+$/.test(url.pathname) &&
+        url.pathname !== `/entries/${entryId}`,
+      { timeout: 15_000 },
+    );
+
+    const activeChildrenResult = await database?.query(
+      `SELECT "id" FROM "Entry" WHERE "parentId" = $1 AND "deletedAt" IS NULL`,
+      [entryId],
+    );
+    expect(activeChildrenResult?.rows).toHaveLength(1);
+    const activeChildId = activeChildrenResult?.rows[0]?.id;
+    expect(new URL(page.url()).pathname).toBe(`/entries/${activeChildId}`);
+    expect(activeChildId).not.toBe(deletedChildId);
+  } finally {
+    releaseCreate();
+    await unroute();
+    await database?.query(`DELETE FROM "Entry" WHERE "parentId" = $1`, [
+      entryId,
+    ]);
+    await database?.query(`DELETE FROM "Entry" WHERE "id" = $1`, [entryId]);
   }
 });
