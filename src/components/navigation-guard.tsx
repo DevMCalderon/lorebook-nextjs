@@ -22,12 +22,16 @@ type NavigationGuardContextValue = {
   registerGuard: (guard: NavigationGuard) => () => void;
   hasPendingChanges: () => boolean;
   flushGuard: () => Promise<boolean>;
+  getNavigationVersion: () => number;
+  markNavigationStarted: () => void;
 };
 
 const NavigationGuardContext = createContext<NavigationGuardContextValue>({
   registerGuard: () => () => {},
   hasPendingChanges: () => false,
   flushGuard: async () => true,
+  getNavigationVersion: () => 0,
+  markNavigationStarted: () => {},
 });
 
 type NavigateEventLike = Event & {
@@ -64,6 +68,18 @@ export function NavigationGuardProvider({
   // La navegación que repetimos después de guardar ya no debe volver a pasar
   // por el guard, aunque el estado de React todavía diga "unsaved" por un tick.
   const bypassNextNavigationRef = useRef(false);
+  // Cambia cuando el usuario inicia otra navegación, antes de que la ruta se
+  // actualice, para invalidar operaciones pendientes que iban a navegar después.
+  const navigationVersionRef = useRef(0);
+
+  const getNavigationVersion = useCallback(
+    () => navigationVersionRef.current,
+    [],
+  );
+
+  const markNavigationStarted = useCallback(() => {
+    navigationVersionRef.current += 1;
+  }, []);
 
   const registerGuard = useCallback((guard: NavigationGuard) => {
     guardRef.current = guard;
@@ -110,6 +126,7 @@ export function NavigationGuardProvider({
 
     if (!navigation) {
       function handlePopState() {
+        markNavigationStarted();
         if (hasPendingChanges()) {
           void flushGuard();
         }
@@ -125,13 +142,16 @@ export function NavigationGuardProvider({
         return;
       }
 
-      if (!hasPendingChanges() || !event.cancelable) return;
       if (
         event.navigationType !== "traverse" &&
         event.navigationType !== "reload"
       ) {
         return;
       }
+
+      markNavigationStarted();
+
+      if (!hasPendingChanges() || !event.cancelable) return;
 
       const currentIndex = navigation?.currentEntry?.index;
       const destinationIndex = event.destination.index;
@@ -161,11 +181,17 @@ export function NavigationGuardProvider({
 
     navigation.addEventListener("navigate", handleNavigate);
     return () => navigation.removeEventListener("navigate", handleNavigate);
-  }, [flushGuard, hasPendingChanges]);
+  }, [flushGuard, hasPendingChanges, markNavigationStarted]);
 
   return (
     <NavigationGuardContext.Provider
-      value={{ registerGuard, hasPendingChanges, flushGuard }}
+      value={{
+        registerGuard,
+        hasPendingChanges,
+        flushGuard,
+        getNavigationVersion,
+        markNavigationStarted,
+      }}
     >
       {children}
     </NavigationGuardContext.Provider>
@@ -215,7 +241,8 @@ export function GuardedLink({
   ...props
 }: GuardedLinkProps) {
   const router = useRouter();
-  const { hasPendingChanges, flushGuard } = useNavigationGuard();
+  const { hasPendingChanges, flushGuard, markNavigationStarted } =
+    useNavigationGuard();
   const isLeavingRef = useRef(false);
 
   return (
@@ -235,6 +262,8 @@ export function GuardedLink({
           event.preventDefault();
           return;
         }
+
+        markNavigationStarted();
 
         if (!hasPendingChanges()) return;
 

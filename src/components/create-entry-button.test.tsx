@@ -1,5 +1,5 @@
-// Comprueba que una creación lanzada desde un control desmontado u obsoleto no
-// sustituya la navegación actual y que un control activo siga navegando.
+// Comprueba que una creación lanzada desde un control desmontado, obsoleto o
+// desplazado por otra navegación no sustituya la navegación actual.
 import {
   act,
   cleanup,
@@ -8,7 +8,13 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  GuardedLink,
+  NavigationGuardProvider,
+  useRegisterNavigationGuard,
+} from "@/components/navigation-guard";
 import { CreateEntryButton } from "./create-entry-button";
 
 const mocks = vi.hoisted(() => ({
@@ -17,13 +23,46 @@ const mocks = vi.hoisted(() => ({
   createEntry: vi.fn(),
   getEntryTitle: vi.fn(),
   markEntryCreatedInThisSession: vi.fn(),
-  hasPendingChanges: vi.fn(),
-  flushGuard: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push }),
   usePathname: () => mocks.pathname.current,
+}));
+
+vi.mock("next/link", () => ({
+  default: function MockLink({
+    href,
+    onNavigate,
+    children,
+    ...props
+  }: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "onClick"> & {
+    href: string;
+    onNavigate?: (event: { preventDefault: () => void }) => void;
+    children?: ReactNode;
+  }) {
+    return (
+      <a
+        href={href}
+        {...props}
+        onClick={(event) => {
+          event.preventDefault();
+          let navigatePrevented = false;
+          onNavigate?.({
+            preventDefault: () => {
+              navigatePrevented = true;
+              event.preventDefault();
+            },
+          });
+          if (!navigatePrevented) {
+            mocks.push(href);
+          }
+        }}
+      >
+        {children}
+      </a>
+    );
+  },
 }));
 
 vi.mock("@/app/entries/actions/entry-actions", () => ({
@@ -35,27 +74,61 @@ vi.mock("@/components/entry-editor-session", () => ({
   markEntryCreatedInThisSession: mocks.markEntryCreatedInThisSession,
 }));
 
-vi.mock("@/components/navigation-guard", () => ({
-  useNavigationGuard: () => ({
-    hasPendingChanges: mocks.hasPendingChanges,
-    flushGuard: mocks.flushGuard,
-  }),
-}));
+type GuardOptions = {
+  isDirty: boolean;
+  flush: () => Promise<void>;
+  onError: (message: string) => void;
+};
+
+function TestNavigationGuard({ isDirty, flush, onError }: GuardOptions) {
+  useRegisterNavigationGuard({ isDirty, flush, onError });
+  return null;
+}
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
     resolve = resolvePromise;
+    reject = rejectPromise;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
-function renderButton() {
-  return render(
-    <CreateEntryButton title="Add new">
-      <span>Add new</span>
-    </CreateEntryButton>,
+function renderHarness(initialGuard: Partial<GuardOptions> = {}) {
+  const guard: GuardOptions = {
+    isDirty: false,
+    flush: async () => {},
+    onError: vi.fn(),
+    ...initialGuard,
+  };
+  const renderTree = () => (
+    <NavigationGuardProvider>
+      <TestNavigationGuard {...guard} />
+      <CreateEntryButton title="Add new">
+        <span>Add new</span>
+      </CreateEntryButton>
+      <GuardedLink href="/entries/destination">Open destination</GuardedLink>
+    </NavigationGuardProvider>
   );
+  const result = render(renderTree());
+
+  return {
+    ...result,
+    guard,
+    updateGuard(patch: Partial<GuardOptions>) {
+      Object.assign(guard, patch);
+      result.rerender(renderTree());
+    },
+  };
+}
+
+function getAddButton() {
+  return screen.getByRole("button", { name: "Add new" });
+}
+
+function getDestinationLink() {
+  return screen.getByRole("link", { name: "Open destination" });
 }
 
 let pathSequence = 0;
@@ -64,8 +137,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   pathSequence += 1;
   mocks.pathname.current = `/entries/origin-${pathSequence}`;
-  mocks.hasPendingChanges.mockReturnValue(false);
-  mocks.flushGuard.mockResolvedValue(true);
+  mocks.getEntryTitle.mockResolvedValue(null);
 });
 
 afterEach(cleanup);
@@ -75,8 +147,8 @@ describe("CreateEntryButton", () => {
     const creation = createDeferred<string>();
     mocks.createEntry.mockReturnValue(creation.promise);
 
-    renderButton();
-    fireEvent.click(screen.getByRole("button", { name: "Add new" }));
+    renderHarness();
+    fireEvent.click(getAddButton());
     await waitFor(() =>
       expect(mocks.createEntry).toHaveBeenCalledWith("", [], null),
     );
@@ -84,6 +156,7 @@ describe("CreateEntryButton", () => {
     await act(async () => {
       creation.resolve("entry-active");
       await creation.promise;
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
     await waitFor(() =>
@@ -98,8 +171,8 @@ describe("CreateEntryButton", () => {
     const creation = createDeferred<string>();
     mocks.createEntry.mockReturnValue(creation.promise);
 
-    const { unmount } = renderButton();
-    fireEvent.click(screen.getByRole("button", { name: "Add new" }));
+    const { unmount } = renderHarness();
+    fireEvent.click(getAddButton());
     await waitFor(() =>
       expect(mocks.createEntry).toHaveBeenCalledWith("", [], null),
     );
@@ -121,18 +194,14 @@ describe("CreateEntryButton", () => {
     const creation = createDeferred<string>();
     mocks.createEntry.mockReturnValue(creation.promise);
 
-    const { rerender } = renderButton();
-    fireEvent.click(screen.getByRole("button", { name: "Add new" }));
+    const harness = renderHarness();
+    fireEvent.click(getAddButton());
     await waitFor(() =>
       expect(mocks.createEntry).toHaveBeenCalledWith("", [], null),
     );
 
     mocks.pathname.current = "/entries/destination";
-    rerender(
-      <CreateEntryButton title="Add new">
-        <span>Add new</span>
-      </CreateEntryButton>,
-    );
+    harness.updateGuard({});
 
     await act(async () => {
       creation.resolve("entry-stale");
@@ -141,11 +210,7 @@ describe("CreateEntryButton", () => {
     });
 
     await waitFor(() =>
-      expect(
-        screen
-          .getByRole("button", { name: "Add new" })
-          .hasAttribute("disabled"),
-      ).toBe(false),
+      expect(getAddButton().hasAttribute("disabled")).toBe(false),
     );
     expect(mocks.markEntryCreatedInThisSession).toHaveBeenCalledWith(
       "entry-stale",
@@ -153,20 +218,143 @@ describe("CreateEntryButton", () => {
     expect(mocks.push).not.toHaveBeenCalled();
   });
 
+  it("cancels a pending creation when a guarded link waits for edits to save", async () => {
+    const creation = createDeferred<string>();
+    const save = createDeferred<void>();
+    const flush = vi.fn(() => save.promise);
+    mocks.createEntry.mockReturnValue(creation.promise);
+
+    const harness = renderHarness({ flush });
+    fireEvent.click(getAddButton());
+    await waitFor(() =>
+      expect(mocks.createEntry).toHaveBeenCalledWith("", [], null),
+    );
+
+    harness.updateGuard({ isDirty: true });
+    fireEvent.click(getDestinationLink());
+    await waitFor(() => expect(flush).toHaveBeenCalledTimes(1));
+
+    // La creación termina mientras el guardado de la otra navegación sigue
+    // pendiente: debe conservar la ficha, pero no encolar su navegación.
+    await act(async () => {
+      creation.resolve("entry-stale");
+      await creation.promise;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(mocks.push).not.toHaveBeenCalled();
+
+    await act(async () => {
+      save.resolve();
+      await save.promise;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledWith("/entries/destination"),
+    );
+    expect(mocks.push).toHaveBeenCalledTimes(1);
+    expect(mocks.push).not.toHaveBeenCalledWith("/entries/entry-stale");
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(mocks.markEntryCreatedInThisSession).toHaveBeenCalledWith(
+      "entry-stale",
+    );
+    await waitFor(() =>
+      expect(getAddButton().hasAttribute("disabled")).toBe(false),
+    );
+  });
+
+  it("cancels a pending creation as soon as another guarded navigation starts", async () => {
+    const creation = createDeferred<string>();
+    mocks.createEntry.mockReturnValue(creation.promise);
+
+    renderHarness();
+    fireEvent.click(getAddButton());
+    await waitFor(() =>
+      expect(mocks.createEntry).toHaveBeenCalledWith("", [], null),
+    );
+
+    fireEvent.click(getDestinationLink());
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledWith("/entries/destination"),
+    );
+
+    await act(async () => {
+      creation.resolve("entry-stale");
+      await creation.promise;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(mocks.push).toHaveBeenCalledTimes(1);
+    expect(mocks.push).not.toHaveBeenCalledWith("/entries/entry-stale");
+    await waitFor(() =>
+      expect(getAddButton().hasAttribute("disabled")).toBe(false),
+    );
+  });
+
+  it("keeps a stale creation retryable when the guarded save fails", async () => {
+    const creation = createDeferred<string>();
+    const save = createDeferred<void>();
+    const flush = vi.fn(() => save.promise);
+    const onError = vi.fn();
+    mocks.createEntry.mockReturnValue(creation.promise);
+    mocks.getEntryTitle.mockResolvedValue("Recovered entry");
+
+    const harness = renderHarness({ flush, onError });
+    fireEvent.click(getAddButton());
+    await waitFor(() =>
+      expect(mocks.createEntry).toHaveBeenCalledWith("", [], null),
+    );
+
+    harness.updateGuard({ isDirty: true });
+    fireEvent.click(getDestinationLink());
+    await waitFor(() => expect(flush).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      save.reject(new Error("Save failed"));
+      await save.promise.catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith(
+        "Could not save your changes. Please try again.",
+      ),
+    );
+
+    await act(async () => {
+      creation.resolve("entry-pending");
+      await creation.promise;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    await waitFor(() =>
+      expect(getAddButton().hasAttribute("disabled")).toBe(false),
+    );
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    harness.updateGuard({ isDirty: false });
+    fireEvent.click(getAddButton());
+
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledWith("/entries/entry-pending"),
+    );
+    expect(mocks.getEntryTitle).toHaveBeenCalledWith("entry-pending");
+    expect(mocks.createEntry).toHaveBeenCalledTimes(1);
+    expect(mocks.push).toHaveBeenCalledTimes(1);
+  });
+
   it("shows an error and allows retrying when an active creation fails", async () => {
     mocks.createEntry.mockRejectedValueOnce(new Error("Creation failed"));
 
-    renderButton();
-    fireEvent.click(screen.getByRole("button", { name: "Add new" }));
+    renderHarness();
+    fireEvent.click(getAddButton());
 
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Could not create the entry. Please try again.",
     );
-    expect(
-      screen
-        .getByRole("button", { name: "Add new" })
-        .hasAttribute("disabled"),
-    ).toBe(false);
+    expect(getAddButton().hasAttribute("disabled")).toBe(false);
     expect(mocks.push).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { GuardedLink } from "@/components/navigation-guard";
+import { GuardedLink, useNavigationGuard } from "@/components/navigation-guard";
 import { useState, useTransition } from "react";
 import {
   Copy,
@@ -39,6 +39,7 @@ export function EntryRow({
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
+  const { markNavigationStarted } = useNavigationGuard();
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -67,6 +68,7 @@ export function EntryRow({
         // ahora devuelve 404.
         const currentEntryId = pathname.match(/^\/entries\/([^/]+)/)?.[1];
         if (currentEntryId && result.deletedIds.includes(currentEntryId)) {
+          markNavigationStarted();
           router.replace(
             result.parentId ? `/entries/${result.parentId}` : "/",
           );

@@ -33,7 +33,8 @@ export function CreateEntryButton({
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
-  const { hasPendingChanges, flushGuard } = useNavigationGuard();
+  const { hasPendingChanges, flushGuard, getNavigationVersion } =
+    useNavigationGuard();
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isCreatingRef = useRef(false);
@@ -69,12 +70,16 @@ export function CreateEntryButton({
     setIsCreating(true);
 
     const requestId = ++requestIdRef.current;
+    // Otra navegación iniciada mientras la creación sigue en curso invalida
+    // esta solicitud aunque la ruta todavía no haya cambiado.
+    const requestNavigationVersion = getNavigationVersion();
     const requestPathname = pathname;
     const pendingEntryKey = `${pathname}:${parentId ?? ""}`;
     const isCurrentRequest = () =>
       isMountedRef.current &&
       requestIdRef.current === requestId &&
-      pathnameRef.current === requestPathname;
+      pathnameRef.current === requestPathname &&
+      getNavigationVersion() === requestNavigationVersion;
     const stopStaleRequest = () => {
       isCreatingRef.current = false;
       if (isMountedRef.current) {
