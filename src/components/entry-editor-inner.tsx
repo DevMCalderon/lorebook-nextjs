@@ -8,7 +8,6 @@ import {
 } from "react";
 import type { Block } from "@blocknote/core";
 import { flushSync } from "react-dom";
-import { useRouter } from "next/navigation";
 
 import type { SceneListItem } from "@/app/entries/scenes/actions/scene-types";
 import { EntryScenes } from "@/app/entries/scenes/components/entry-scenes";
@@ -16,10 +15,8 @@ import { AppBlockNoteView } from "@/components/blocknote/app-blocknote-view";
 import { createNewSectionBlocks } from "@/components/blocknote/new-section-blocks";
 import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";
 import {
-  createEntry,
   getEntryTitle,
   setEntryParent,
-  updateEntry,
   updateEntryTitle,
 } from "@/app/entries/actions/entry-actions";
 import { CollaborationStatusIndicator } from "@/components/collaboration-status-indicator";
@@ -38,7 +35,6 @@ import {
   GuardedLink,
   useRegisterNavigationGuard,
 } from "@/components/navigation-guard";
-import { SaveStatusIndicator } from "@/components/save-status-indicator";
 import { useCollaborativeEntry } from "@/hooks/use-collaborative-entry";
 import { useDebouncedSave, type SaveStatus } from "@/hooks/use-debounced-save";
 import { useSectionHeadingLevel } from "@/hooks/use-section-heading-level";
@@ -53,7 +49,6 @@ import { hasPendingSave } from "@/lib/save-status";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import {
-  markEntryCreatedInThisSession,
   wasEntryCreatedInThisSession,
   clearEntryCreatedInThisSession,
 } from "./entry-editor-session";
@@ -73,9 +68,9 @@ import Container from "./container";
 import MenuSeparator from "./menu-separator";
 
 type Props = {
-  entryId?: string;
-  initialName?: string;
-  initialContent?: Block[];
+  entryId: string;
+  initialName: string;
+  initialContent: Block[];
   initialYdocState?: string | null;
   initialDocVersion?: number;
   initialDocGeneration?: number;
@@ -140,11 +135,14 @@ export function EntryEditorInner({
   initialScenes = [],
   initialSectionHeadingLevel,
 }: Props) {
-  const router = useRouter();
-  const [name, setName] = useState(initialName ?? "");
+  const [name, setName] = useState(initialName);
   const isDesktop = useIsDesktop();
+  const [wasCreatedInThisSession] = useState(() =>
+    wasEntryCreatedInThisSession(entryId),
+  );
+  const hasSelectedInitialTitleRef = useRef(false);
   const [isEditingOnMobile, setIsEditingOnMobile] = useState(
-    () => !entryId || wasEntryCreatedInThisSession(entryId),
+    wasCreatedInThisSession,
   );
   const isEditing = isDesktop || isEditingOnMobile;
   const [parentId, setParentId] = useState<string | null>(initialParentId);
@@ -157,31 +155,20 @@ export function EntryEditorInner({
     changeLevel: handleSectionHeadingLevelChange,
   } = useSectionHeadingLevel(initialSectionHeadingLevel);
 
-  // Estado con el id, solo para dibujar en pantalla (por ejemplo, mostrar el botón de historial).
-  // Empieza con el id que llega por props (undefined si la ficha es nueva).
-  const [savedEntryId, setSavedEntryId] = useState(entryId);
-
   // El explorador de escritorio se muestra abierto al entrar a una entry.
   // En móvil el estado no afecta al Sheet, que mantiene su propio control.
   const [isExplorerOpen, setIsExplorerOpen] = useState(true);
   const [isFindOpen, setIsFindOpen] = useState(false);
   const [findFocusRequest, setFindFocusRequest] = useState(0);
 
-  // Guardamos el id en una "caja" que no se resetea entre renders,
-  // porque puede cambiar (de "sin id" a "con id") sin que React vuelva a montar el componente.
-  const currentIdRef = useRef(entryId);
-  const nameRef = useRef(initialName ?? "");
+  const nameRef = useRef(initialName);
   const parentIdRef = useRef<string | null>(initialParentId);
-  const contentRef = useRef<Block[]>(initialContent ?? []);
   const lastContentTapRef = useRef(0);
   const isMountedRef = useRef(true);
-  // Durante un guardado explícito de navegación no queremos redirigir la
-  // pestaña a la ficha recién creada: el usuario ya eligió otro destino.
-  const skipCreateRedirectRef = useRef(false);
   const [isTitleFocused, setIsTitleFocused] = useState(false);
   // El nombre del servidor solo se aplica a la interfaz cuando llega un valor
   // nuevo; si el usuario está escribiendo o guardando, esperamos a que termine.
-  const lastServerEntryNameRef = useRef(initialName ?? "");
+  const lastServerEntryNameRef = useRef(initialName);
   const pendingRemoteEntryNameRef = useRef<string | null>(null);
   const pendingRemoteEntryNameRevisionRef = useRef(-1);
   const processedServerEntryNameRevisionRef = useRef(0);
@@ -196,19 +183,19 @@ export function EntryEditorInner({
     flush: flushCollaboration,
     retry: retryCollaboration,
   } = useCollaborativeEntry({
-    entryId: entryId ?? null,
+    entryId,
     initialYdocState,
     initialContent,
     initialVersion: initialDocVersion,
     initialGeneration: initialDocGeneration,
-    initialName: initialName ?? "",
+    initialName,
     accountName,
     pollIntervalMs: collaborationPollIntervalMs,
   });
 
   useEffect(() => {
     // Strict Mode ejecuta limpieza y un segundo montaje en desarrollo: hay
-    // que restaurar el ref para que la entry recién creada siga montada.
+    // que restaurar el ref para que los guardados sigan actualizando estado.
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
@@ -216,7 +203,6 @@ export function EntryEditorInner({
   }, []);
 
   const performSave = useCallback(async () => {
-    const content = contentRef.current;
     const currentName = nameRef.current; // <- lee siempre el valor más reciente
     if (!isEntryTitleWithinLimit(currentName)) {
       setSaveError(ENTRY_TITLE_TOO_LONG_MESSAGE);
@@ -224,89 +210,58 @@ export function EntryEditorInner({
     }
     const localNameRevision = localEntryNameRevisionRef.current;
 
-    if (currentIdRef.current) {
-      if (entryId) {
-        const savedEntryId = currentIdRef.current;
-        await updateEntryTitle(savedEntryId, currentName);
+    const titleUpdateResult = await updateEntryTitle(entryId, currentName);
+    if (!titleUpdateResult.ok) {
+      // Lanza para que el guardado quede pendiente y se muestre el error.
+      throw new EntrySaveError(titleUpdateResult.error);
+    }
 
-        // Cualquier título remoto observado hasta aquí pudo leerse antes de
-        // esta escritura; la lectura fresca decide qué quedó en el servidor.
-        const confirmationRevision =
-          getLatestSnapshot()?.serverEntryNameRevision ?? 0;
-        if (
-          pendingRemoteEntryNameRevisionRef.current <= confirmationRevision
-        ) {
-          pendingRemoteEntryNameRef.current = null;
-          pendingRemoteEntryNameRevisionRef.current = -1;
-        }
+    // Cualquier título remoto observado hasta aquí pudo leerse antes de
+    // esta escritura; la lectura fresca decide qué quedó en el servidor.
+    const confirmationRevision =
+      getLatestSnapshot()?.serverEntryNameRevision ?? 0;
+    if (
+      pendingRemoteEntryNameRevisionRef.current <= confirmationRevision
+    ) {
+      pendingRemoteEntryNameRef.current = null;
+      pendingRemoteEntryNameRevisionRef.current = -1;
+    }
 
-        const readStartRevision =
-          getLatestSnapshot()?.serverEntryNameRevision ?? 0;
-        try {
-          // El orden de llegada de las respuestas no ordena las escrituras:
-          // una lectura fresca confirma qué título quedó realmente en el
-          // servidor y lo deja pendiente aunque el sondeo ya lo hubiera visto.
-          const latestEntryName = await getEntryTitle(savedEntryId);
-          const currentRevision =
-            getLatestSnapshot()?.serverEntryNameRevision ?? 0;
-          if (localEntryNameRevisionRef.current === localNameRevision) {
-            if (currentRevision !== readStartRevision) {
-              awaitingTitleReconciliationRef.current = true;
-            } else if (latestEntryName !== null) {
-              // La confirmación es un título nuevo aunque coincida con el
-              // último sondeo; fuerza su aplicación al terminar el guardado.
-              awaitingTitleReconciliationRef.current = true;
-              confirmServerEntryName(latestEntryName);
-            }
-          }
-        } catch {
-          // El guardado ya quedó confirmado; no reutilizamos pendientes
-          // ambiguos y el próximo sondeo reconciliará el título.
-          if (localEntryNameRevisionRef.current === localNameRevision) {
-            awaitingTitleReconciliationRef.current = true;
-          }
-        }
-      } else {
-        // La ficha nació en esta pantalla y su editor colaborativo todavía no
-        // existe (aparece al remontar en /entries/[id]): sin canal Yjs, lo
-        // escrito durante la creación solo se conserva guardando el cuerpo
-        // completo.
-        const result = await updateEntry(
-          currentIdRef.current,
-          currentName,
-          content,
-        );
-        if (!result.ok) {
-          // Lanza para que el guardado quede pendiente y se muestre el error.
-          throw new EntrySaveError(result.error);
+    const readStartRevision =
+      getLatestSnapshot()?.serverEntryNameRevision ?? 0;
+    try {
+      // El orden de llegada de las respuestas no ordena las escrituras:
+      // una lectura fresca confirma qué título quedó realmente en el
+      // servidor y lo deja pendiente aunque el sondeo ya lo hubiera visto.
+      const latestEntryName = await getEntryTitle(entryId);
+      const currentRevision =
+        getLatestSnapshot()?.serverEntryNameRevision ?? 0;
+      if (localEntryNameRevisionRef.current === localNameRevision) {
+        if (currentRevision !== readStartRevision) {
+          awaitingTitleReconciliationRef.current = true;
+        } else if (latestEntryName !== null) {
+          // La confirmación es un título nuevo aunque coincida con el
+          // último sondeo; fuerza su aplicación al terminar el guardado.
+          awaitingTitleReconciliationRef.current = true;
+          confirmServerEntryName(latestEntryName);
         }
       }
-      if (isMountedRef.current) setSaveError(null);
-    } else {
-      const newId = await createEntry(
-        currentName,
-        content,
-        parentIdRef.current,
-      );
-      currentIdRef.current = newId;
-      markEntryCreatedInThisSession(newId);
-
-      // Si la entry se creó mientras el usuario navegaba fuera, no lo
-      // devolvemos al editor: el contenido ya quedó guardado.
-      if (isMountedRef.current) {
-        setSaveError(null);
-        setSavedEntryId(newId); // <- hace que aparezca el botón de historial
-        if (!skipCreateRedirectRef.current) {
-          router.replace(`/entries/${newId}`);
-        }
+    } catch {
+      // El guardado ya quedó confirmado; no reutilizamos pendientes
+      // ambiguos y el próximo sondeo reconciliará el título.
+      if (localEntryNameRevisionRef.current === localNameRevision) {
+        awaitingTitleReconciliationRef.current = true;
       }
     }
-  }, [entryId, getLatestSnapshot, confirmServerEntryName, router]);
+
+    if (isMountedRef.current) setSaveError(null);
+  }, [entryId, getLatestSnapshot, confirmServerEntryName]);
 
   const {
     status: localSaveStatus,
     scheduleSave,
     flush: flushLocalSave,
+    hasPendingChanges: hasPendingLocalSave,
   } = useDebouncedSave(performSave, {
     onError: (error) => {
       if (error instanceof EntryTitleValidationError) return;
@@ -319,14 +274,30 @@ export function EntryEditorInner({
   });
 
   const flushForNavigation = useCallback(async () => {
-    skipCreateRedirectRef.current = true;
-    try {
+    const throwIfUnmounted = () => {
+      if (!isMountedRef.current) {
+        throw new Error("Editor is no longer mounted");
+      }
+    };
+
+    throwIfUnmounted();
+    // El título y el contenido pueden cambiar durante cualquiera de los dos
+    // guardados; repetimos hasta que ambos queden sin cambios pendientes.
+    do {
       await flushLocalSave();
+      throwIfUnmounted();
       await flushCollaboration();
-    } finally {
-      skipCreateRedirectRef.current = false;
-    }
-  }, [flushLocalSave, flushCollaboration]);
+      throwIfUnmounted();
+    } while (
+      hasPendingLocalSave() ||
+      (getLatestSnapshot()?.hasPendingChanges ?? false)
+    );
+  }, [
+    flushLocalSave,
+    flushCollaboration,
+    hasPendingLocalSave,
+    getLatestSnapshot,
+  ]);
 
   const hasPendingEditorChanges =
     hasPendingSave(localSaveStatus) ||
@@ -335,18 +306,15 @@ export function EntryEditorInner({
   useRegisterNavigationGuard({
     isDirty: hasPendingEditorChanges,
     flush: flushForNavigation,
-    onError: setSaveError,
+    // El guardado ya reportó un error concreto; no lo tapamos con el genérico.
+    onError: (message) => setSaveError((current) => current ?? message),
   });
 
   const editor = useAppBlockNoteEditor({
     initialContent,
-    collaboration: collaboration ?? undefined,
-    onChange: (currentEditor) => {
-      contentRef.current = currentEditor.document;
+    collaboration,
+    onChange: () => {
       setSaveError(null);
-      // En una entry existente el contenido viaja por el canal Yjs; el
-      // autosave local queda solo para crear fichas nuevas.
-      if (!collaboration) scheduleSave();
     },
   });
 
@@ -356,7 +324,7 @@ export function EntryEditorInner({
   const serverEntryNameRevision =
     collaborationSnapshot?.serverEntryNameRevision ?? 0;
   useEffect(() => {
-    if (!entryId || serverEntryName === undefined) return;
+    if (serverEntryName === undefined) return;
     if (
       serverEntryNameRevision <= processedServerEntryNameRevisionRef.current
     ) {
@@ -386,7 +354,6 @@ export function EntryEditorInner({
     nameRef.current = serverEntryName;
     setName(serverEntryName);
   }, [
-    entryId,
     serverEntryName,
     serverEntryNameRevision,
     isTitleFocused,
@@ -394,7 +361,7 @@ export function EntryEditorInner({
   ]);
 
   useEffect(() => {
-    if (!entryId || isTitleFocused || hasPendingSave(localSaveStatus)) return;
+    if (isTitleFocused || hasPendingSave(localSaveStatus)) return;
 
     const pendingName = pendingRemoteEntryNameRef.current;
     if (pendingName === null) return;
@@ -404,7 +371,7 @@ export function EntryEditorInner({
 
     nameRef.current = pendingName;
     setName(pendingName);
-  }, [entryId, isTitleFocused, localSaveStatus]);
+  }, [isTitleFocused, localSaveStatus]);
 
   const collaborationStatus = collaborationSnapshot?.status ?? null;
   const combinedStatus = combineSaveStatus(
@@ -412,7 +379,6 @@ export function EntryEditorInner({
     collaborationStatus,
   );
   const waitingForInitialSeed =
-    Boolean(entryId) &&
     initialYdocState === null &&
     collaborationSnapshot !== null &&
     !collaborationSnapshot.initialSyncComplete;
@@ -440,9 +406,7 @@ export function EntryEditorInner({
     setParentId(nextParentId);
     setParentError(null);
 
-    if (!currentIdRef.current) return;
-
-    const result = await setEntryParent(currentIdRef.current, nextParentId);
+    const result = await setEntryParent(entryId, nextParentId);
     if (!result.ok) {
       parentIdRef.current = previous;
       setParentId(previous);
@@ -463,9 +427,28 @@ export function EntryEditorInner({
     scheduleSave();
   }
 
+  function handleNameFocus(event: React.FocusEvent<HTMLInputElement>) {
+    setIsTitleFocused(true);
+
+    // En una entry recién creada el campo muestra "Untitled" como texto real;
+    // seleccionarlo al primer foco permite reemplazarlo escribiendo.
+    if (
+      !wasCreatedInThisSession ||
+      hasSelectedInitialTitleRef.current ||
+      nameRef.current !== "Untitled"
+    ) {
+      return;
+    }
+
+    hasSelectedInitialTitleRef.current = true;
+    const input = event.currentTarget;
+    requestAnimationFrame(() => {
+      if (document.activeElement === input) input.select();
+    });
+  }
+
   // Mantiene el título de la pestaña del navegador sincronizado mientras se
-  // edita el nombre, sin esperar a recargar la página. Si todavía no hay
-  // nombre (ficha nueva sin título), se deja el título que puso el servidor.
+  // edita el nombre, sin esperar a recargar la página.
   useEffect(() => {
     if (!name) return;
     document.title = `${name} - Lorebook`;
@@ -547,7 +530,7 @@ export function EntryEditorInner({
     editor.blur(); // cierra el teclado del móvil
     setIsEditingOnMobile(false);
     // Si la entry se creó en esta pestaña, al reabrirla debe verse en modo lectura.
-    if (savedEntryId) clearEntryCreatedInThisSession(savedEntryId);
+    clearEntryCreatedInThisSession(entryId);
   }
 
   function handleContentTap(event: React.MouseEvent<HTMLDivElement>) {
@@ -595,7 +578,7 @@ export function EntryEditorInner({
               type="text"
               value={name}
               onChange={handleNameChange}
-              onFocus={() => setIsTitleFocused(true)}
+              onFocus={handleNameFocus}
               onBlur={() => setIsTitleFocused(false)}
               readOnly={!isEditing}
               aria-invalid={isTitleTooLong || undefined}
@@ -652,50 +635,28 @@ export function EntryEditorInner({
             {/* Display more options */}
             <EllipsisVertical className="size-4 mx-1.5" />
 
-            {entryId ? (
-              <CollaborationStatusIndicator
-                status={combinedStatus}
-                error={collaborationSnapshot?.error ?? saveError}
-                onRetry={handleRetrySync}
-                hasPendingChanges={hasPendingEditorChanges}
-                className="mx-1.5"
-              />
-            ) : (
-              <SaveStatusIndicator
-                status={localSaveStatus}
-                className="mx-1.5"
-              />
-            )}
+            <CollaborationStatusIndicator
+              status={combinedStatus}
+              error={collaborationSnapshot?.error ?? saveError}
+              onRetry={handleRetrySync}
+              hasPendingChanges={hasPendingEditorChanges}
+              className="mx-1.5"
+            />
 
             {/* history versions */}
-            {savedEntryId ? (
-              <Button
-                variant="ghost"
-                size="icon"
-                nativeButton={false}
-                title="Version history"
-                aria-label="Version history"
-                className="button"
-                render={
-                  <GuardedLink href={`/entries/${savedEntryId}/history`}>
-                    <RotateCcwClock className="size-6" />
-                  </GuardedLink>
-                }
-              ></Button>
-            ) : (
-              // Mientras la ficha no tiene id, reservamos el espacio del botón de historial
-              // (invisible y desactivado) para que la barra no se mueva al aparecer.
-              <Button
-                variant="ghost"
-                size="icon"
-                disabled
-                tabIndex={-1}
-                aria-hidden="true"
-                className="invisible"
-              >
-                <RotateCcwClock className="size-4" />
-              </Button>
-            )}
+            <Button
+              variant="ghost"
+              size="icon"
+              nativeButton={false}
+              title="Version history"
+              aria-label="Version history"
+              className="button"
+              render={
+                <GuardedLink href={`/entries/${entryId}/history`}>
+                  <RotateCcwClock className="size-6" />
+                </GuardedLink>
+              }
+            ></Button>
 
             <MenuSeparator />
 
@@ -746,13 +707,11 @@ export function EntryEditorInner({
         onClick={handleContentTap}
       >
         <Container className="max-w-4xl! mt-0 flex flex-col gap-4">
-          {savedEntryId ? (
-            <EntryScenes
-              key={savedEntryId}
-              entryId={savedEntryId}
-              initialScenes={initialScenes}
-            />
-          ) : null}
+          <EntryScenes
+            key={entryId}
+            entryId={entryId}
+            initialScenes={initialScenes}
+          />
           {/* separator */}
           <div className="h-px w-full bg-border" />
           {/* entry content */}
@@ -856,11 +815,11 @@ export function EntryEditorInner({
         <>
           <EntryExplorerPanel
             entries={entries}
-            currentEntryId={savedEntryId}
+            currentEntryId={entryId}
             isOpen={isExplorerOpen}
             onOpenChange={setIsExplorerOpen}
           />
-          <EntryExplorerSheet entries={entries} currentEntryId={savedEntryId} />
+          <EntryExplorerSheet entries={entries} currentEntryId={entryId} />
         </>
       ) : null}
     </div>

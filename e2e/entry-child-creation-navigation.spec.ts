@@ -1,28 +1,15 @@
-import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import type { Client } from "pg";
 import { connectTestDatabase } from "../test-support/testDatabase";
 import { TEST_USER_A_ID } from "./test-users";
 
-// Cubre la creación de una entry y luego una hija desde el explorador:
-// el redirect tras crear y el remonte del editor al cambiar parentId.
+// Cubre la creación de entries desde el explorador: la fila se crea antes de
+// abrir el editor, el título inicial se selecciona al enfocarlo y las hijas
+// conservan el parentId solicitado.
 const testNamePrefix = `E2E child creation ${Date.now()}`;
+const createdEntryIds: string[] = [];
 
 let database: Client | undefined;
-
-async function insertEntry(name: string): Promise<string> {
-  if (!database) throw new Error("Database is not connected.");
-
-  const id = randomUUID();
-
-  await database.query(
-    `INSERT INTO "Entry" ("id", "userId", "name", "type", "content", "plainText", "updatedAt", "parentId")
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6, NOW(), $7)`,
-    [id, TEST_USER_A_ID, name, "character", JSON.stringify([]), "", null],
-  );
-
-  return id;
-}
 
 test.beforeAll(async () => {
   database = await connectTestDatabase();
@@ -33,98 +20,146 @@ test.afterAll(async () => {
 
   try {
     await database.query(
-      `UPDATE "Entry" SET "parentId" = NULL WHERE "userId" = $1 AND "name" LIKE $2`,
-      [TEST_USER_A_ID, `${testNamePrefix}%`],
+      `UPDATE "Entry" SET "parentId" = NULL
+       WHERE "userId" = $1 AND ("name" LIKE $2 OR "id" = ANY($3::text[]))`,
+      [TEST_USER_A_ID, `${testNamePrefix}%`, createdEntryIds],
     );
     await database.query(
-      `DELETE FROM "Entry" WHERE "userId" = $1 AND "name" LIKE $2`,
-      [TEST_USER_A_ID, `${testNamePrefix}%`],
+      `DELETE FROM "Entry"
+       WHERE "userId" = $1 AND ("name" LIKE $2 OR "id" = ANY($3::text[]))`,
+      [TEST_USER_A_ID, `${testNamePrefix}%`, createdEntryIds],
     );
   } finally {
     await database.end();
   }
 });
 
-test("creating an entry redirects and then creates a child from the explorer", async ({
+function getEntryIdFromUrl(pageUrl: string): string {
+  const entryId = new URL(pageUrl).pathname.split("/").pop();
+  if (!entryId) throw new Error("The entry id is missing from the URL.");
+  return entryId;
+}
+
+async function waitForEntryUrl(
+  page: import("@playwright/test").Page,
+  excludedEntryId?: string,
+): Promise<string> {
+  await page.waitForURL(
+    (url) => {
+      const match = /^\/entries\/([^/]+)$/.exec(url.pathname);
+      return match !== null && match[1] !== excludedEntryId;
+    },
+    { timeout: 15_000 },
+  );
+  return getEntryIdFromUrl(page.url());
+}
+
+test("creating an entry opens its editor and creates a child under it", async ({
   page,
 }) => {
   test.setTimeout(90_000);
 
   const entryName = `${testNamePrefix} parent`;
+  const updatedEntryName = `${testNamePrefix} parent updated`;
   const childName = `${testNamePrefix} child`;
 
   await page.goto("/");
   await page.getByRole("button", { name: "Add new" }).click();
-  await page.waitForURL((url) => url.pathname === "/entries/new");
+
+  const parentId = await waitForEntryUrl(page);
+  createdEntryIds.push(parentId);
 
   const nameInput = page.locator('input[title="Document title"]');
+  await expect(nameInput).toHaveValue("Untitled");
+
   await nameInput.fill(entryName);
+  await expect
+    .poll(
+      async () => {
+        const result = await database?.query(
+          `SELECT "name" FROM "Entry" WHERE "id" = $1`,
+          [parentId],
+        );
+        return result?.rows[0]?.name ?? null;
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(entryName);
 
-  await page.waitForURL(
-    (url) => /^\/entries\/[a-zA-Z0-9]+$/.test(url.pathname) && url.pathname !== "/entries/new",
-    { timeout: 15_000 },
-  );
-  const parentId = page.url().split("/").pop();
-  if (!parentId) throw new Error("The created entry id is missing from the URL.");
-
+  // Recargamos para que el explorador reciba el nombre guardado en la lista.
+  await page.reload();
   await expect(nameInput).toHaveValue(entryName);
+
+  // Editamos el título y creamos la hija de inmediato: el guard de navegación
+  // debe guardar el título pendiente antes de crear la hija.
+  await nameInput.fill(updatedEntryName);
+  await page
+    .getByRole("button", { name: `Add child of ${entryName}` })
+    .click();
+
+  const childId = await waitForEntryUrl(page, parentId);
+  createdEntryIds.push(childId);
+
+  await expect(nameInput).toHaveValue("Untitled");
+  await expect(page.locator('[title="Parent entry"]')).toContainText(
+    updatedEntryName,
+  );
   await expect(
-    page.locator(`a[href="/entries/${parentId}/history"]`),
+    page.locator(`a[href="/entries/${childId}/history"]`),
   ).toHaveCount(1);
 
-  const addChildLink = page.locator(
-    `a[aria-label="Add child of ${entryName}"]`,
+  const parentResult = await database?.query(
+    `SELECT "name" FROM "Entry" WHERE "id" = $1`,
+    [parentId],
   );
-  await expect(addChildLink).toBeVisible({ timeout: 15_000 });
-  await addChildLink.click();
-
-  await page.waitForURL(
-    (url) =>
-      url.pathname === "/entries/new" &&
-      url.searchParams.get("parentId") === parentId,
-  );
-
-  await expect(nameInput).toHaveValue("");
-  await expect(page.locator('[title="Parent entry"]')).toContainText(entryName);
-
-  await nameInput.fill(childName);
-  await page.waitForURL(
-    (url) =>
-      /^\/entries\/[a-zA-Z0-9]+$/.test(url.pathname) &&
-      url.pathname !== "/entries/new" &&
-      !url.pathname.endsWith(parentId),
-    { timeout: 15_000 },
-  );
+  expect(parentResult?.rows[0].name).toBe(updatedEntryName);
 
   const childResult = await database?.query(
-    `SELECT "parentId" FROM "Entry" WHERE "userId" = $1 AND "name" = $2`,
-    [TEST_USER_A_ID, childName],
+    `SELECT "parentId" FROM "Entry" WHERE "id" = $1`,
+    [childId],
   );
   expect(childResult?.rowCount).toBe(1);
   expect(childResult?.rows[0].parentId).toBe(parentId);
+
+  await nameInput.fill(childName);
+  await expect
+    .poll(
+      async () => {
+        const result = await database?.query(
+          `SELECT "name" FROM "Entry" WHERE "id" = $1`,
+          [childId],
+        );
+        return result?.rows[0]?.name ?? null;
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(childName);
 });
 
-test("adding a child while on the new entry page resets the editor for the requested parent", async ({
+test("selects the Untitled title on first focus of a new entry", async ({
   page,
 }) => {
-  test.setTimeout(90_000);
+  const renamedTitle = `${testNamePrefix} renamed`;
 
-  const parentName = `${testNamePrefix} existing parent`;
-  const parentId = await insertEntry(parentName);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Add new" }).click();
 
-  await page.goto("/entries/new");
-  const addChildLink = page.locator(
-    `a[aria-label="Add child of ${parentName}"]`,
-  );
-  await expect(addChildLink).toBeVisible({ timeout: 15_000 });
-  await addChildLink.click();
+  const entryId = await waitForEntryUrl(page);
+  createdEntryIds.push(entryId);
 
-  await page.waitForURL(
-    (url) =>
-      url.pathname === "/entries/new" &&
-      url.searchParams.get("parentId") === parentId,
-  );
+  const nameInput = page.locator('input[title="Document title"]');
+  await expect(nameInput).toHaveValue("Untitled");
 
-  await expect(page.locator('input[title="Document title"]')).toHaveValue("");
-  await expect(page.locator('[title="Parent entry"]')).toContainText(parentName);
+  await nameInput.click();
+  await expect
+    .poll(() =>
+      nameInput.evaluate((input) => {
+        const titleInput = input as HTMLInputElement;
+        return `${titleInput.selectionStart}-${titleInput.selectionEnd}`;
+      }),
+    )
+    .toBe("0-8");
+
+  await page.keyboard.type(renamedTitle);
+  await expect(nameInput).toHaveValue(renamedTitle);
 });

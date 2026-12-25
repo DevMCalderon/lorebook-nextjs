@@ -1,6 +1,6 @@
 // Cubre acciones de entries contra la base: deleteEntry devuelve un padre
-// navegable solo si sigue activo, y updateEntry guarda sin revalidar la ruta
-// del listado para no re-renderizar la página actual en cada autosave.
+// navegable solo si sigue activo, y las escrituras de título respetan el límite
+// sin revalidar la ruta del listado.
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/prisma";
@@ -12,15 +12,13 @@ import {
   createEntry,
   deleteEntry,
   getEntryTitle,
-  updateEntry,
   updateEntryTitle,
 } from "./entry-actions";
 import { MAX_ENTRY_TITLE_LENGTH } from "@/lib/entry-title";
 import type { Block } from "@blocknote/core";
 
-const { authState, revalidatePathMock } = vi.hoisted(() => ({
+const { authState } = vi.hoisted(() => ({
   authState: { userId: "" },
-  revalidatePathMock: vi.fn(),
 }));
 
 vi.mock("@/lib/require-user-id", () => ({
@@ -28,7 +26,7 @@ vi.mock("@/lib/require-user-id", () => ({
 }));
 
 vi.mock("next/cache", () => ({
-  revalidatePath: revalidatePathMock,
+  revalidatePath: vi.fn(),
 }));
 
 const userId = randomUUID();
@@ -156,61 +154,59 @@ describe("getEntryTitle", () => {
   });
 });
 
-describe("updateEntry", () => {
-  it("updates an entry without revalidating the list route", async () => {
-    const entryId = await createEntry("Before update", []);
-    revalidatePathMock.mockClear();
+describe("updateEntryTitle", () => {
+  it("returns ok when the title is saved", async () => {
+    const entryId = await createEntry("Before update result", []);
 
-    await expect(updateEntry(entryId, "After update", [])).resolves.toEqual({
-      ok: true,
-    });
-
-    const entry = await prisma.entry.findUnique({ where: { id: entryId } });
-    expect(entry?.name).toBe("After update");
-    expect(revalidatePathMock).not.toHaveBeenCalled();
-  });
-
-  it("returns a failure when the entry does not exist", async () => {
     await expect(
-      updateEntry(randomUUID(), "Missing update", []),
-    ).resolves.toEqual({ ok: false, error: "Entry not found." });
+      updateEntryTitle(entryId, "After update result"),
+    ).resolves.toEqual({ ok: true });
+    await expect(getEntryTitle(entryId)).resolves.toBe(
+      "After update result",
+    );
   });
 
-  it("returns a failure when the entry is in the trash", async () => {
-    const entryId = await createEntry("Trashed update", []);
+  it("reports when the entry is missing or soft-deleted", async () => {
+    const entryId = await createEntry("Deleted title", []);
+
     await deleteEntry(entryId);
 
-    await expect(updateEntry(entryId, "After trash", [])).resolves.toEqual({
-      ok: false,
-      error: "Entry not found.",
-    });
+    await expect(
+      updateEntryTitle(entryId, "Should not save"),
+    ).resolves.toEqual({ ok: false, error: "Entry not found." });
+    await expect(
+      updateEntryTitle(randomUUID(), "Missing title"),
+    ).resolves.toEqual({ ok: false, error: "Entry not found." });
 
-    const entry = await prisma.entry.findUniqueOrThrow({
+    const deletedEntry = await prisma.entry.findUniqueOrThrow({
       where: { id: entryId },
+      select: { name: true, deletedAt: true },
     });
-    expect(entry.name).toBe("Trashed update");
+    expect(deletedEntry.name).toBe("Deleted title");
+    expect(deletedEntry.deletedAt).not.toBeNull();
   });
 
-  it("returns a failure when the entry is deleted during the write", async () => {
-    const entryId = await createEntry("Racing update", []);
+  it("reports when the entry is deleted between the read and the write", async () => {
+    const entryId = await createEntry("Racing title", []);
+
     const realUpdateMany = prisma.entry.updateMany.bind(prisma.entry);
     const updateManySpy = vi
       .spyOn(prisma.entry, "updateMany")
       .mockImplementationOnce((args) => {
-        const deletion = realUpdateMany({
+        const entryDeletion = realUpdateMany({
           where: { id: entryId },
           data: { deletedAt: new Date(), deletedBatchId: entryId },
         });
-        return deletion.then(() => realUpdateMany(args)) as ReturnType<
+
+        return entryDeletion.then(() => realUpdateMany(args)) as ReturnType<
           typeof realUpdateMany
         >;
       });
 
     try {
-      await expect(updateEntry(entryId, "Too late", [])).resolves.toEqual({
-        ok: false,
-        error: "Entry not found.",
-      });
+      await expect(
+        updateEntryTitle(entryId, "Lost title"),
+      ).resolves.toEqual({ ok: false, error: "Entry not found." });
     } finally {
       updateManySpy.mockRestore();
     }
@@ -218,7 +214,8 @@ describe("updateEntry", () => {
     const entry = await prisma.entry.findUniqueOrThrow({
       where: { id: entryId },
     });
-    expect(entry.name).toBe("Racing update");
+    expect(entry.name).toBe("Racing title");
+    expect(entry.deletedAt).not.toBeNull();
   });
 });
 
@@ -240,27 +237,6 @@ describe("entry title length", () => {
     );
   });
 
-  it("updateEntry rejects longer titles without changing the entry", async () => {
-    const entryId = await createEntry("Before title limit", []);
-    const before = await prisma.entry.findUniqueOrThrow({
-      where: { id: entryId },
-    });
-
-    await expect(updateEntry(entryId, tooLongTitle, [])).rejects.toThrow();
-    const unchanged = await prisma.entry.findUniqueOrThrow({
-      where: { id: entryId },
-    });
-    expect(unchanged.name).toBe(before.name);
-    expect(unchanged.ydoc).toEqual(before.ydoc);
-    expect(unchanged.docVersion).toBe(before.docVersion);
-
-    await updateEntry(entryId, maxLengthTitle, []);
-    const updated = await prisma.entry.findUniqueOrThrow({
-      where: { id: entryId },
-    });
-    expect(updated.name).toBe(maxLengthTitle);
-  });
-
   it("updateEntryTitle enforces the limit and preserves the previous title", async () => {
     const entryId = await createEntry("Before title update limit", []);
 
@@ -280,25 +256,20 @@ describe("entry title length", () => {
     expect(created.name).toBe(astralLimitTitle);
 
     await expect(
-      updateEntry(entryId, astralTooLongTitle, []),
-    ).rejects.toThrow();
-    await expect(
       updateEntryTitle(entryId, astralTooLongTitle),
     ).rejects.toThrow();
     await expect(getEntryTitle(entryId)).resolves.toBe(astralLimitTitle);
 
-    await prisma.entry.update({
-      where: { id: entryId },
-      data: { name: "Before astral update" },
-    });
-    await updateEntry(entryId, astralLimitTitle, []);
-    await expect(getEntryTitle(entryId)).resolves.toBe(astralLimitTitle);
+    await expect(
+      updateEntryTitle(entryId, "Before astral title update"),
+    ).resolves.toEqual({ ok: true });
+    await expect(getEntryTitle(entryId)).resolves.toBe(
+      "Before astral title update",
+    );
 
-    await prisma.entry.update({
-      where: { id: entryId },
-      data: { name: "Before astral title update" },
-    });
-    await updateEntryTitle(entryId, astralLimitTitle);
+    await expect(
+      updateEntryTitle(entryId, astralLimitTitle),
+    ).resolves.toEqual({ ok: true });
     await expect(getEntryTitle(entryId)).resolves.toBe(astralLimitTitle);
   });
 
@@ -370,96 +341,6 @@ describe("collaborative writes", () => {
     expect(snapshot.ydoc).toEqual(before.ydoc);
   });
 
-  it("updateEntry regenerates the document and bumps its generation", async () => {
-    const entryId = await createEntry("Before replacement", []);
-    const before = await prisma.entry.findUniqueOrThrow({
-      where: { id: entryId },
-    });
-    const content: Block[] = [
-      {
-        id: randomUUID(),
-        type: "paragraph",
-        props: {
-          backgroundColor: "default",
-          textColor: "default",
-          textAlignment: "left",
-        },
-        content: [{ type: "text", text: "Nuevo contenido", styles: {} }],
-        children: [],
-      },
-    ];
-
-    await updateEntry(entryId, "After replacement", content);
-
-    const after = await prisma.entry.findUniqueOrThrow({
-      where: { id: entryId },
-    });
-    expect(after.name).toBe("After replacement");
-    expect(after.plainText).toBe("Nuevo contenido");
-    expect(after.docVersion).toBe(before.docVersion + 1);
-    expect(after.docGeneration).toBe(before.docGeneration + 1);
-    expect(after.ydoc).not.toBeNull();
-    expect(after.ydoc).not.toEqual(before.ydoc);
-  });
-
-  it("uses atomic counters when two replacements read the same state", async () => {
-    const entryId = await createEntry("Before concurrent", []);
-    const before = await prisma.entry.findUniqueOrThrow({
-      where: { id: entryId },
-    });
-
-    // Fuerza dos reemplazos a partir de la misma lectura para comprobar que
-    // los contadores avanzan de forma atómica en la base y no se repiten.
-    const realFindFirst = prisma.entry.findFirst.bind(prisma.entry);
-    const findFirstSpy = vi
-      .spyOn(prisma.entry, "findFirst")
-      .mockImplementation(((args: { select?: unknown } | undefined) => {
-        if (args?.select) {
-          return realFindFirst(args as never);
-        }
-        return Promise.resolve(before);
-      }) as typeof prisma.entry.findFirst);
-
-    try {
-      await updateEntry(entryId, "First replacement", [
-        {
-          id: randomUUID(),
-          type: "paragraph",
-          props: {
-            backgroundColor: "default",
-            textColor: "default",
-            textAlignment: "left",
-          },
-          content: [{ type: "text", text: "First", styles: {} }],
-          children: [],
-        },
-      ]);
-      await updateEntry(entryId, "Second replacement", [
-        {
-          id: randomUUID(),
-          type: "paragraph",
-          props: {
-            backgroundColor: "default",
-            textColor: "default",
-            textAlignment: "left",
-          },
-          content: [{ type: "text", text: "Second", styles: {} }],
-          children: [],
-        },
-      ]);
-    } finally {
-      findFirstSpy.mockRestore();
-    }
-
-    const after = await prisma.entry.findUniqueOrThrow({
-      where: { id: entryId },
-    });
-    expect(after.name).toBe("Second replacement");
-    expect(after.plainText).toBe("Second");
-    expect(after.docVersion).toBe(before.docVersion + 2);
-    expect(after.docGeneration).toBe(before.docGeneration + 2);
-  });
-
   it("rejects creating an entry whose Y.Doc exceeds the sync limit", async () => {
     const entriesBefore = await prisma.entry.count({ where: { userId } });
 
@@ -470,32 +351,5 @@ describe("collaborative writes", () => {
     await expect(
       prisma.entry.count({ where: { userId } }),
     ).resolves.toBe(entriesBefore);
-  });
-
-  it("rejects replacing an entry with an oversized Y.Doc and leaves it intact", async () => {
-    const entryId = await createEntry("Small entry", []);
-    const before = await prisma.entry.findUniqueOrThrow({
-      where: { id: entryId },
-    });
-    const versionsBefore = await prisma.entryVersion.count({
-      where: { entryId },
-    });
-
-    await expect(
-      updateEntry(entryId, "Too large", makeOversizedContent()),
-    ).rejects.toThrow(DOCUMENT_TOO_LARGE_MESSAGE);
-
-    const after = await prisma.entry.findUniqueOrThrow({
-      where: { id: entryId },
-    });
-    expect(after.name).toBe(before.name);
-    expect(after.content).toEqual(before.content);
-    expect(after.plainText).toBe(before.plainText);
-    expect(after.ydoc).toEqual(before.ydoc);
-    expect(after.docVersion).toBe(before.docVersion);
-    expect(after.docGeneration).toBe(before.docGeneration);
-    await expect(
-      prisma.entryVersion.count({ where: { entryId } }),
-    ).resolves.toBe(versionsBefore);
   });
 });

@@ -1,5 +1,5 @@
-// Registro en memoria de entries creadas en esta pestaña para conservar el
-// modo edición en móvil tras la redirección de /entries/new a /entries/[id].
+// Registro en memoria de entries creadas en esta pestaña: la ficha nueva abre
+// en modo edición en móvil y selecciona su título inicial al enfocarlo.
 const entriesCreatedInThisSession = new Set<string>();
 
 export function markEntryCreatedInThisSession(entryId: string): void {

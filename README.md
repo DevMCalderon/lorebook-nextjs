@@ -10,16 +10,14 @@ Una aplicación de notas (estilo wiki) para documentar lo que tu desees. Editor 
 ## Estructura (src/app)
 Ruta	Qué hace
 
-/	Lista de entradas (solo id, name, type, updatedAt), ordenadas por última modificación, con botón "Add new"
-
-/entries/new	Editor para crear una entrada (sin id todavía)
+/	Lista de entradas (solo id, name, type, updatedAt), ordenadas por última modificación, con botón "Add new" que crea una entrada "Untitled" y abre su editor
 
 /entries/[id]	Editor de una entrada existente, con título editable y metadata dinámica (generateMetadata)
 
 /entries/[id]/history	Lista de snapshots y botón Restore
 
 ## Lógica clave
-- Server Actions (entry-actions.ts, version-actions.ts) con "use server": getEntries, getEntry, createEntry, updateEntry, maybeSnapshot, restoreVersion, getEntryVersions. Se usa revalidatePath("/") para refrescar la lista.
+- Server Actions (entry-actions.ts, version-actions.ts) con "use server": getEntries, getEntry, createEntry, updateEntryTitle, maybeSnapshot, restoreVersion, getEntryVersions. Se usa revalidatePath("/") para refrescar la lista.
 - Autoguardado con debounce de 1.5 s en entry-editor-inner.tsx: cada cambio en el editor (incluido undo/redo) programa el guardado; hay4 estados de guardado renderizados en una grid superpuesta (idle/unsaved/saving/saved) para que la barra no "salte" de ancho.
 - Snapshots automáticos cada 5 minutos (VERSION_INTERVAL_MS): antes de sobrescribir una entrada, maybeSnapshot guarda el estado anterior si pasó ese intervalo. Al restaurar, primero guarda una copia del estado actual por si acaso.
 Doble almacenamiento del contenido: content (Json con el árbol completo de bloques de BlockNote) + plainText (texto plano, "post-it" para búsquedas rápidas — aún no se usa en ninguna búsqueda).

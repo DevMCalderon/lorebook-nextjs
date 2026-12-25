@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { GuardedLink } from "@/components/navigation-guard";
+import { GuardedLink, useNavigationGuard } from "@/components/navigation-guard";
 import { useState, useTransition } from "react";
 import {
   Copy,
@@ -13,8 +13,9 @@ import {
 } from "lucide-react";
 import { deleteEntry } from "@/app/entries/actions/entry-actions";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { CreateEntryButton } from "@/components/create-entry-button";
 import type { EntryListItem } from "@/lib/entry-tree";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
   DropdownMenu,
@@ -38,6 +39,7 @@ export function EntryRow({
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
+  const { markNavigationStarted } = useNavigationGuard();
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -66,6 +68,7 @@ export function EntryRow({
         // ahora devuelve 404.
         const currentEntryId = pathname.match(/^\/entries\/([^/]+)/)?.[1];
         if (currentEntryId && result.deletedIds.includes(currentEntryId)) {
+          markNavigationStarted();
           router.replace(
             result.parentId ? `/entries/${result.parentId}` : "/",
           );
@@ -104,19 +107,13 @@ export function EntryRow({
           </div>
         </Card>
       </GuardedLink>
-      <Button
-        variant="ghost"
-        size="icon"
-        nativeButton={false}
-        className="shrink-0 button"
+      <CreateEntryButton
+        parentId={node.id}
         title={`Add child of ${node.name}`}
-        aria-label={`Add child of ${node.name}`}
-        render={
-          <GuardedLink href={`/entries/new?parentId=${node.id}`}>
-            <FilePlusCorner className="size-4" />
-          </GuardedLink>
-        }
-      />
+        className="shrink-0 button"
+      >
+        <FilePlusCorner className="size-4" />
+      </CreateEntryButton>
       <DropdownMenu>
         <DropdownMenuTrigger
           className={cn(
