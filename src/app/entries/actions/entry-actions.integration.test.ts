@@ -113,22 +113,53 @@ describe("deleteEntry", () => {
     const childId = await createEntry("Racing child", [], parentId);
 
     // Se captura la implementación real antes del spy para no recursar al
-    // simular, dentro del updateMany, el borrado concurrente del padre.
-    const realUpdateMany = prisma.entry.updateMany.bind(prisma.entry);
-    const updateManySpy = vi
-      .spyOn(prisma.entry, "updateMany")
-      .mockImplementationOnce((args) => {
-        const parentDeletion = realUpdateMany({
-          where: { id: parentId },
-          data: { deletedAt: new Date(), deletedBatchId: parentId },
-        });
+    // simular, dentro del updateMany transaccional, un borrado externo del padre.
+    const originalTransaction = prisma.$transaction.bind(prisma);
+    const transactionSpy = vi
+      .spyOn(prisma, "$transaction")
+      .mockImplementationOnce((async (callback: unknown) => {
+        if (typeof callback !== "function") {
+          throw new Error("Expected an interactive transaction.");
+        }
 
-        // El cast ajusta el tipo: Prisma marca sus promesas con un toStringTag
-        // que la cadena de .then no conserva, pero el valor es equivalente.
-        return parentDeletion.then(() => realUpdateMany(args)) as ReturnType<
-          typeof realUpdateMany
-        >;
-      });
+        return originalTransaction(async (transaction) => {
+          const instrumentedTransaction = new Proxy(transaction, {
+            get(target, property, receiver) {
+              if (property !== "entry") {
+                return Reflect.get(target, property, receiver);
+              }
+
+              const entryDelegate = target.entry;
+              return new Proxy(entryDelegate, {
+                get(entryTarget, entryProperty, entryReceiver) {
+                  if (entryProperty !== "updateMany") {
+                    return Reflect.get(
+                      entryTarget,
+                      entryProperty,
+                      entryReceiver,
+                    );
+                  }
+
+                  return async (...args: unknown[]) => {
+                    await prisma.entry.updateMany({
+                      where: { id: parentId },
+                      data: { deletedAt: new Date(), deletedBatchId: parentId },
+                    });
+                    return entryDelegate.updateMany(
+                      ...(args as Parameters<typeof entryDelegate.updateMany>),
+                    );
+                  };
+                },
+              });
+            },
+          });
+
+          const runTransaction = callback as unknown as (
+            transaction: typeof instrumentedTransaction,
+          ) => Promise<unknown>;
+          return runTransaction(instrumentedTransaction);
+        });
+      }) as typeof prisma.$transaction);
 
     try {
       await expect(deleteEntry(childId)).resolves.toEqual({
@@ -137,7 +168,7 @@ describe("deleteEntry", () => {
         parentId: null,
       });
     } finally {
-      updateManySpy.mockRestore();
+      transactionSpy.mockRestore();
     }
   });
 });

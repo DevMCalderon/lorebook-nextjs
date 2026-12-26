@@ -4,6 +4,7 @@
 // Los reintentos son idempotentes solo si coinciden dueño, padre y estado Yjs.
 import { Prisma } from "@/generated/prisma/client";
 import { loadEntryDocument } from "@/lib/collaboration/entry-document";
+import { withEntryTreeLock } from "@/lib/entry-tree-lock";
 import {
   DOCUMENT_TOO_LARGE_MESSAGE,
   MAX_SYNC_UPDATE_BYTES,
@@ -59,6 +60,11 @@ export type CreatedEntryMetadata = {
 export type CreateDraftEntryResult =
   | { ok: true; entry: CreatedEntryMetadata }
   | { ok: false; error: string };
+
+type DraftCreationOutcome = {
+  result: CreateDraftEntryResult;
+  created: boolean;
+};
 
 function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   if (left.length !== right.length) return false;
@@ -172,43 +178,66 @@ export async function createDraftEntry(
     return { ok: false, error: parsedSeed.error };
   }
 
-  const existing = await prisma.entry.findUnique({
-    where: { id: entryId },
-    select: draftEntrySelect,
-  });
-  if (existing) {
-    return resolveExistingDraft(existing, userId, parentId, parsedSeed.ydoc);
-  }
-
-  if (parentId !== null) {
-    const parent = await prisma.entry.findFirst({
-      where: { id: parentId, userId, deletedAt: null },
-      select: { id: true },
-    });
-    if (!parent) {
-      return { ok: false, error: PARENT_NOT_FOUND_ERROR };
-    }
-  }
-
   try {
-    const created = await prisma.entry.create({
-      data: {
-        id: entryId,
-        userId,
-        name: "Untitled",
-        type: "character",
-        content: parsedSeed.blocks as object,
-        plainText: parsedSeed.plainText,
-        ydoc: parsedSeed.ydoc,
-        docVersion: 1,
-        docGeneration: 0,
-        parentId,
-      },
-      select: draftEntrySelect,
-    });
+    const outcome = await withEntryTreeLock<DraftCreationOutcome>(
+      userId,
+      async (transaction) => {
+        const existing = await transaction.entry.findUnique({
+          where: { id: entryId },
+          select: draftEntrySelect,
+        });
+        if (existing) {
+          return {
+            result: resolveExistingDraft(
+              existing,
+              userId,
+              parentId,
+              parsedSeed.ydoc,
+            ),
+            created: false,
+          };
+        }
 
-    revalidatePath("/");
-    return { ok: true, entry: toEntryMetadata(created) };
+        if (parentId !== null) {
+          const parent = await transaction.entry.findFirst({
+            where: { id: parentId, userId, deletedAt: null },
+            select: { id: true },
+          });
+          if (!parent) {
+            return {
+              result: { ok: false, error: PARENT_NOT_FOUND_ERROR },
+              created: false,
+            };
+          }
+        }
+
+        const createdEntry = await transaction.entry.create({
+          data: {
+            id: entryId,
+            userId,
+            name: "Untitled",
+            type: "character",
+            content: parsedSeed.blocks as object,
+            plainText: parsedSeed.plainText,
+            ydoc: parsedSeed.ydoc,
+            docVersion: 1,
+            docGeneration: 0,
+            parentId,
+          },
+          select: draftEntrySelect,
+        });
+
+        return {
+          result: { ok: true, entry: toEntryMetadata(createdEntry) },
+          created: true,
+        };
+      },
+    );
+
+    if (outcome.created) {
+      revalidatePath("/");
+    }
+    return outcome.result;
   } catch (error) {
     if (!isUniqueConstraintError(error)) throw error;
 
