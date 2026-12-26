@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSaveQueue } from "@/components/save-queue-provider";
 
 export type SaveStatus = "idle" | "unsaved" | "saving" | "saved";
 
@@ -13,6 +14,7 @@ export function useDebouncedSave(
   save: () => Promise<void>,
   { delay = 1500, onError }: Options = {},
 ) {
+  const { registerPendingSave } = useSaveQueue();
   const [status, setStatus] = useState<SaveStatus>("idle");
   const saveRef = useRef(save);
   const onErrorRef = useRef(onError);
@@ -121,20 +123,12 @@ export function useDebouncedSave(
     }
   }, [hasPendingChanges, runSave]);
 
-  // Si el usuario intenta cerrar la pestaña con cambios sin guardar, el
-  // navegador muestra su aviso nativo. Es la única forma fiable de no perder
-  // contenido cuando se cierra la ventana entera.
-  useEffect(() => {
-    if (status !== "unsaved" && status !== "saving") return;
-
-    function handleBeforeUnload(event: BeforeUnloadEvent) {
-      event.preventDefault();
-      event.returnValue = "";
-    }
-
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [status]);
+  // El aviso nativo de cierre vive en el proveedor; aquí solo declaramos si
+  // este hook tiene cambios programados, en vuelo o pendientes de reintento.
+  useEffect(
+    () => registerPendingSave(hasPendingChanges),
+    [hasPendingChanges, registerPendingSave],
+  );
 
   useEffect(() => {
     mountedRef.current = true;

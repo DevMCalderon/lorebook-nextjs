@@ -1,9 +1,17 @@
 // Pruebas de flush: debe guardar cambios hechos mientras un guardado está en
 // vuelo y propagar el fallo si alguno de los guardados encadenados falla.
 import { act, renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import { SaveQueueProvider } from "@/components/save-queue-provider";
 import { useDebouncedSave } from "./use-debounced-save";
+
+function dispatchBeforeUnload(): Event {
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  return event;
+}
 
 function createDeferred() {
   let resolve!: () => void;
@@ -97,5 +105,39 @@ describe("useDebouncedSave", () => {
     expect(onError).toHaveBeenCalledWith(new Error("Save failed"));
     expect(result.current.hasPendingChanges()).toBe(true);
     expect(result.current.status).toBe("unsaved");
+  });
+
+  it("does not keep its own beforeunload listener outside the provider", () => {
+    const save = vi.fn(async () => {});
+    const { result, unmount } = renderHook(() =>
+      useDebouncedSave(save, { delay: 60_000 }),
+    );
+
+    act(() => {
+      result.current.scheduleSave();
+    });
+    expect(dispatchBeforeUnload().defaultPrevented).toBe(false);
+    unmount();
+  });
+
+  it("registers pending saves for the centralized beforeunload warning", async () => {
+    const save = vi.fn(async () => {});
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(SaveQueueProvider, null, children);
+    const { result } = renderHook(
+      () => useDebouncedSave(save, { delay: 60_000 }),
+      { wrapper },
+    );
+
+    expect(dispatchBeforeUnload().defaultPrevented).toBe(false);
+    act(() => {
+      result.current.scheduleSave();
+    });
+    expect(dispatchBeforeUnload().defaultPrevented).toBe(true);
+
+    await act(async () => {
+      await result.current.flush();
+    });
+    expect(dispatchBeforeUnload().defaultPrevented).toBe(false);
   });
 });

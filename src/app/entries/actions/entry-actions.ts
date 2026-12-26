@@ -1,5 +1,6 @@
 "use server";
 
+import type { Prisma } from "@/generated/prisma/client";
 import { getDescendantIds, type EntryListItem } from "@/lib/entry-tree";
 import {
   ENTRY_TITLE_TOO_LONG_MESSAGE,
@@ -13,6 +14,7 @@ import {
 } from "@/lib/entry-search";
 import { seedEntryDocument } from "@/lib/collaboration/entry-document";
 import { assertUpdateWithinLimit } from "@/lib/collaboration/protocol";
+import { withEntryTreeLock } from "@/lib/entry-tree-lock";
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/require-user-id";
 import { maybeSnapshot } from "@/lib/version-snapshots";
@@ -37,10 +39,12 @@ const entryTitleSchema = z.string().refine(isEntryTitleWithinLimit, {
 });
 const contentSearchTermSchema = z.string().trim().min(1).max(100);
 
+type EntryDatabaseClient = Pick<Prisma.TransactionClient, "entry">;
+
 // Todas las consultas internas reciben el userId ya resuelto para no repetir
 // auth() dentro de una misma operación.
-async function findEntries(userId: string) {
-  return prisma.entry.findMany({
+async function findEntries(client: EntryDatabaseClient, userId: string) {
+  return client.entry.findMany({
     where: { userId, deletedAt: null },
     select: {
       id: true,
@@ -56,7 +60,7 @@ async function findEntries(userId: string) {
 // Trae TODAS las fichas, solo lo necesario para la lista (no el content completo, para que sea rápido)
 export async function getEntries(): Promise<EntryListRow[]> {
   const userId = await requireUserId();
-  return findEntries(userId);
+  return findEntries(prisma, userId);
 }
 
 // Trae UNA ficha completa, con su content, para abrirla en el editor
@@ -154,31 +158,34 @@ export async function createEntry(
   assertUpdateWithinLimit(seeded.ydoc);
   const resolvedParentId = parentId || null;
 
-  if (resolvedParentId) {
-    const parent = await prisma.entry.findFirst({
-      where: { id: resolvedParentId, userId, deletedAt: null },
-      select: { id: true },
-    });
-    if (!parent) {
-      throw new Error("Parent entry not found");
+  const entryId = await withEntryTreeLock(userId, async (transaction) => {
+    if (resolvedParentId) {
+      const parent = await transaction.entry.findFirst({
+        where: { id: resolvedParentId, userId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!parent) {
+        throw new Error("Parent entry not found");
+      }
     }
-  }
 
-  const entry = await prisma.entry.create({
-    data: {
-      userId,
-      name: parsedName || "Untitled",
-      type: "character",
-      content: seeded.blocks as object,
-      plainText: seeded.plainText,
-      ydoc: seeded.ydoc,
-      docVersion: 1,
-      parentId: resolvedParentId,
-    },
+    const entry = await transaction.entry.create({
+      data: {
+        userId,
+        name: parsedName || "Untitled",
+        type: "character",
+        content: seeded.blocks as object,
+        plainText: seeded.plainText,
+        ydoc: seeded.ydoc,
+        docVersion: 1,
+        parentId: resolvedParentId,
+      },
+    });
+    return entry.id;
   });
 
   revalidatePath("/");
-  return entry.id;
+  return entryId;
 }
 
 export type UpdateEntryTitleResult =
@@ -245,7 +252,7 @@ export async function setEntryParent(id: string, parentId: string | null) {
       return { ok: false as const, error: "Parent entry not found." };
     }
 
-    const entries = await findEntries(userId);
+    const entries = await findEntries(prisma, userId);
     const descendants = getDescendantIds(entries, id);
     if (descendants.has(parentId)) {
       return {
@@ -270,31 +277,42 @@ export async function setEntryParent(id: string, parentId: string | null) {
 export async function deleteEntry(id: string) {
   const userId = await requireUserId();
   const entryId = entryIdSchema.parse(id);
-  const entries = await findEntries(userId);
-  const entry = entries.find((item) => item.id === entryId);
 
-  if (!entry) {
-    return { ok: false as const, error: "Entry not found." };
-  }
+  const deletion = await withEntryTreeLock(userId, async (transaction) => {
+    const entries = await findEntries(transaction, userId);
+    const entry = entries.find((item) => item.id === entryId);
 
-  const deletedIds = [entryId, ...getDescendantIds(entries, entryId)];
-  const suggestedParentId = entry.parentId;
+    if (!entry) {
+      return { ok: false as const, error: "Entry not found." };
+    }
 
-  await prisma.entry.updateMany({
-    where: { id: { in: deletedIds }, userId, deletedAt: null },
-    data: { deletedAt: new Date(), deletedBatchId: entryId },
+    const deletedIds = [entryId, ...getDescendantIds(entries, entryId)];
+    const suggestedParentId = entry.parentId;
+
+    await transaction.entry.updateMany({
+      where: { id: { in: deletedIds }, userId, deletedAt: null },
+      data: { deletedAt: new Date(), deletedBatchId: entryId },
+    });
+
+    // El padre se comprueba después de escribir: pudo borrarse por una
+    // escritura externa o directa y el cliente navegaría a una entry ausente.
+    const activeParent = suggestedParentId
+      ? await transaction.entry.findFirst({
+          where: { id: suggestedParentId, userId, deletedAt: null },
+          select: { id: true },
+        })
+      : null;
+
+    return {
+      ok: true as const,
+      deletedIds,
+      parentId: activeParent?.id ?? null,
+    };
   });
 
-  // El padre se comprueba después de escribir: otra pestaña pudo borrarlo
-  // mientras tanto y el cliente navegaría a una entry que ya no existe.
-  const activeParent = suggestedParentId
-    ? await prisma.entry.findFirst({
-        where: { id: suggestedParentId, userId, deletedAt: null },
-        select: { id: true },
-      })
-    : null;
-
-  revalidatePath("/");
-  revalidatePath("/trash");
-  return { ok: true as const, deletedIds, parentId: activeParent?.id ?? null };
+  if (deletion.ok) {
+    revalidatePath("/");
+    revalidatePath("/trash");
+  }
+  return deletion;
 }
