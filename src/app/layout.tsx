@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { ThemeProvider } from "next-themes";
 import { NavigationGuardProvider } from "@/components/navigation-guard";
+import { SaveQueueProvider } from "@/components/save-queue-provider";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -36,9 +37,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           enableSystem
           disableTransitionOnChange
         >
-          <NavigationGuardProvider>
-            <main>{children}</main>
-          </NavigationGuardProvider>
+          <SaveQueueProvider>
+            <NavigationGuardProvider>
+              <main>{children}</main>
+            </NavigationGuardProvider>
+          </SaveQueueProvider>
         </ThemeProvider>
       </body>
     </html>
