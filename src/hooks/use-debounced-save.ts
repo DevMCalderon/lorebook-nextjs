@@ -1,7 +1,10 @@
 "use client";
 
+// Autosave con debounce: al desmontar entrega pendientes a la cola global y
+// descarta los fallos definitivos para no bloquear otros recursos.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSaveQueue } from "@/components/save-queue-provider";
+import { isRetryableSaveError } from "@/lib/save-errors";
 
 export type SaveStatus = "idle" | "unsaved" | "saving" | "saved";
 
@@ -31,7 +34,9 @@ export function useDebouncedSave(
   const saveRef = useRef(save);
   const onErrorRef = useRef(onError);
   const saveKeyRef = useRef(saveKey);
-  const isRetryableErrorRef = useRef(isRetryableError);
+  const isRetryableErrorRef = useRef(
+    isRetryableError ?? isRetryableSaveError,
+  );
   const saveVersionRef = useRef<number | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef(false);
@@ -44,7 +49,7 @@ export function useDebouncedSave(
     saveRef.current = save;
     onErrorRef.current = onError;
     saveKeyRef.current = saveKey;
-    isRetryableErrorRef.current = isRetryableError;
+    isRetryableErrorRef.current = isRetryableError ?? isRetryableSaveError;
   });
 
   const clearTimer = useCallback(() => {
@@ -221,10 +226,9 @@ export function useDebouncedSave(
             pendingRef.current = false;
             releaseSaveVersion();
           } catch (error) {
-            if (
-              isRetryableErrorRef.current &&
-              !isRetryableErrorRef.current(error)
-            ) {
+            // Un error definitivo no se arregla reintentando y bloquearía
+            // las tareas pendientes de otros recursos.
+            if (!isRetryableErrorRef.current(error)) {
               needsSave = false;
               pendingRef.current = false;
               releaseSaveVersion();

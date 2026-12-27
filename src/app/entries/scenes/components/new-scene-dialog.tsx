@@ -1,5 +1,7 @@
 "use client";
 
+// Diálogo de creación de scene: crea la scene y sus fragments de forma
+// diferida y traduce los recursos ausentes en errores definitivos.
 import { useCallback, useRef, useState, type ChangeEvent } from "react";
 import { Plus } from "lucide-react";
 import {
@@ -11,6 +13,7 @@ import {
   updateSceneName,
 } from "@/app/entries/scenes/actions/scene-actions";
 import type { FragmentData } from "@/app/entries/scenes/actions/scene-types";
+import { NonRetryableSaveError } from "@/lib/save-errors";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -59,11 +62,12 @@ export function NewSceneDialog({
 
     const session = sessionRef.current;
     const sceneIdPromise = createScene(entryId, nameRef.current)
-      .then((id) => {
+      .then((result) => {
+        if (!result.ok) throw new NonRetryableSaveError(result.error);
         if (session === sessionRef.current) {
-          sceneIdRef.current = id;
+          sceneIdRef.current = result.sceneId;
         }
-        return id;
+        return result.sceneId;
       })
       .finally(() => {
         if (session === sessionRef.current) {
@@ -77,7 +81,8 @@ export function NewSceneDialog({
 
   const saveSceneName = useCallback(async () => {
     const sceneId = await ensureScene();
-    await updateSceneName(sceneId, nameRef.current);
+    const result = await updateSceneName(sceneId, nameRef.current);
+    if (!result.ok) throw new NonRetryableSaveError(result.error);
   }, [ensureScene]);
 
   const { scheduleSave, flush } = useDebouncedSave(saveSceneName, {
@@ -112,10 +117,11 @@ export function NewSceneDialog({
 
     try {
       const sceneId = await ensureScene();
-      const fragment = await createFragment(sceneId);
+      const result = await createFragment(sceneId);
+      if (!result.ok) throw new NonRetryableSaveError(result.error);
 
       if (session === sessionRef.current) {
-        setFragments((current) => [fragment, ...current]);
+        setFragments((current) => [result.fragment, ...current]);
       }
     } catch {
       if (session === sessionRef.current) {
@@ -238,9 +244,16 @@ export function NewSceneDialog({
                   key={fragment.id}
                   ref={(handle) => registerFragmentFlush(fragment.id, handle)}
                   fragment={fragment}
-                  onSave={(title, content) =>
-                    updateFragment(fragment.id, title, content)
-                  }
+                  onSave={async (title, content) => {
+                    const result = await updateFragment(
+                      fragment.id,
+                      title,
+                      content,
+                    );
+                    if (!result.ok) {
+                      throw new NonRetryableSaveError(result.error);
+                    }
+                  }}
                   onError={setError}
                 />
               ))

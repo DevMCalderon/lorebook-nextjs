@@ -16,6 +16,7 @@ import {
   SaveQueueProvider,
   useSaveQueue,
 } from "@/components/save-queue-provider";
+import { NonRetryableSaveError } from "@/lib/save-errors";
 import { useDebouncedSave } from "./use-debounced-save";
 
 function dispatchBeforeUnload(): Event {
@@ -332,6 +333,58 @@ describe("useDebouncedSave", () => {
     harness.unmountSave();
 
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(dispatchBeforeUnload().defaultPrevented).toBe(false),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("runs the next queued task after discarding a definitive handed-off error", async () => {
+    const firstSave = createDeferred();
+    const save = vi.fn(() => firstSave.promise);
+    const onError = vi.fn();
+    const nextTask = vi.fn(async () => {});
+    let saveApi: DebouncedSaveApi | null = null;
+    let queueApi: ReturnType<typeof useSaveQueue> | null = null;
+
+    function SaveProbe() {
+      saveApi = useDebouncedSave(save, { delay: 60_000, onError });
+      return null;
+    }
+    function QueueProbe() {
+      queueApi = useSaveQueue();
+      return null;
+    }
+
+    const view = render(
+      createElement(SaveQueueProvider, null, [
+        createElement(QueueProbe, { key: "queue" }),
+        createElement(SaveProbe, { key: "save" }),
+      ]),
+    );
+
+    act(() => {
+      saveApi!.scheduleSave();
+    });
+    view.rerender(
+      createElement(SaveQueueProvider, null, [
+        createElement(QueueProbe, { key: "queue" }),
+      ]),
+    );
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      queueApi!.enqueueSave({ run: nextTask });
+    });
+    expect(nextTask).not.toHaveBeenCalled();
+
+    await act(async () => {
+      firstSave.reject(new NonRetryableSaveError("Scene not found."));
+      await firstSave.promise.catch(() => undefined);
+      await vi.waitFor(() => expect(nextTask).toHaveBeenCalledTimes(1));
+    });
+
     await vi.waitFor(() =>
       expect(dispatchBeforeUnload().defaultPrevented).toBe(false),
     );

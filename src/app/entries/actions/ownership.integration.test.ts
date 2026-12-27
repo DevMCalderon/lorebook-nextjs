@@ -67,13 +67,19 @@ beforeAll(async () => {
 
   asUserA();
   entryAId = await createEntry("User A entry", []);
-  sceneAId = await createScene(entryAId, "User A scene");
+  const sceneAResult = await createScene(entryAId, "User A scene");
+  if (!sceneAResult.ok) throw new Error(sceneAResult.error);
+  sceneAId = sceneAResult.sceneId;
 
   asUserB();
   entryBId = await createEntry("User B entry", []);
   entryBOtherId = await createEntry("User B other entry", []);
-  sceneBId = await createScene(entryBId, "User B scene");
-  fragmentBId = (await createFragment(sceneBId)).id;
+  const sceneBResult = await createScene(entryBId, "User B scene");
+  if (!sceneBResult.ok) throw new Error(sceneBResult.error);
+  sceneBId = sceneBResult.sceneId;
+  const fragmentBResult = await createFragment(sceneBId);
+  if (!fragmentBResult.ok) throw new Error(fragmentBResult.error);
+  fragmentBId = fragmentBResult.fragment.id;
 
   const versionB = await prisma.entryVersion.create({
     data: {
@@ -167,10 +173,16 @@ describe("scene ownership", () => {
     asUserA();
 
     await expect(getScene(entryBId, sceneBId)).resolves.toBeNull();
-    await expect(updateSceneName(sceneBId, "hacked")).rejects.toThrow(
-      "Scene not found",
-    );
-    await expect(createFragment(sceneBId)).rejects.toThrow("Scene not found");
+    await expect(updateSceneName(sceneBId, "hacked")).resolves.toEqual({
+      ok: false,
+      code: "not_found",
+      error: "Scene not found.",
+    });
+    await expect(createFragment(sceneBId)).resolves.toEqual({
+      ok: false,
+      code: "not_found",
+      error: "Scene not found.",
+    });
 
     const sceneA = await getScene(entryAId, sceneAId);
     expect(sceneA?.name).toBe("User A scene");
@@ -188,17 +200,61 @@ describe("scene ownership", () => {
 
     await expect(
       updateFragment(fragmentBId, "hacked", []),
-    ).rejects.toThrow("Fragment not found");
+    ).resolves.toEqual({
+      ok: false,
+      code: "not_found",
+      error: "Fragment not found.",
+    });
 
     asUserB();
     const sceneB = await getScene(entryBId, sceneBId);
     expect(sceneB?.fragments[0]?.title).toBe("");
   });
 
+  it("reports scenes and fragments of a soft-deleted entry as not found", async () => {
+    asUserA();
+    const entryId = await createEntry("Entry to soft-delete", []);
+    const sceneResult = await createScene(entryId, "Scene before deletion");
+    if (!sceneResult.ok) throw new Error(sceneResult.error);
+    const fragmentResult = await createFragment(sceneResult.sceneId);
+    if (!fragmentResult.ok) throw new Error(fragmentResult.error);
+
+    await deleteEntry(entryId);
+
+    await expect(
+      updateSceneName(sceneResult.sceneId, "Should not save"),
+    ).resolves.toEqual({
+      ok: false,
+      code: "not_found",
+      error: "Scene not found.",
+    });
+    await expect(createFragment(sceneResult.sceneId)).resolves.toEqual({
+      ok: false,
+      code: "not_found",
+      error: "Scene not found.",
+    });
+    await expect(
+      updateFragment(fragmentResult.fragment.id, "Should not save", []),
+    ).resolves.toEqual({
+      ok: false,
+      code: "not_found",
+      error: "Fragment not found.",
+    });
+    await expect(createScene(entryId, "Should not create")).resolves.toEqual({
+      ok: false,
+      code: "not_found",
+      error: "Entry not found.",
+    });
+  });
+
   it("updates a fragment and bumps its scene updatedAt", async () => {
     asUserA();
-    const sceneId = await createScene(entryAId, "Fragment update scene");
-    const fragment = await createFragment(sceneId);
+    const sceneResult = await createScene(entryAId, "Fragment update scene");
+    if (!sceneResult.ok) throw new Error(sceneResult.error);
+    const sceneId = sceneResult.sceneId;
+    const fragmentResult = await createFragment(sceneId);
+    if (!fragmentResult.ok) throw new Error(fragmentResult.error);
+    const fragment = fragmentResult.fragment;
 
     await prisma.scene.update({
       where: { id: sceneId },
@@ -219,7 +275,12 @@ describe("scene ownership", () => {
       },
     ];
 
-    await updateFragment(fragment.id, " Updated fragment title ", content);
+    await expect(
+      updateSceneName(sceneId, " Updated scene name "),
+    ).resolves.toEqual({ ok: true });
+    await expect(
+      updateFragment(fragment.id, " Updated fragment title ", content),
+    ).resolves.toEqual({ ok: true });
 
     const [updatedFragment, updatedScene] = await Promise.all([
       prisma.fragment.findUniqueOrThrow({ where: { id: fragment.id } }),
@@ -228,6 +289,7 @@ describe("scene ownership", () => {
     expect(updatedFragment.title).toBe("Updated fragment title");
     expect(updatedFragment.content).toEqual(content);
     expect(updatedFragment.textFragment).toContain("Updated fragment body");
+    expect(updatedScene.name).toBe("Updated scene name");
     expect(updatedScene.updatedAt.getTime()).toBeGreaterThan(0);
   });
 });

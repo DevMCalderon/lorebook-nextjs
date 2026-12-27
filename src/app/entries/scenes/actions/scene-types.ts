@@ -1,5 +1,11 @@
 import type { Block } from "@blocknote/core";
 
+export type NotFoundResult = {
+  ok: false;
+  code: "not_found";
+  error: string;
+};
+
 export type SceneListItem = {
   id: string;
   name: string;
