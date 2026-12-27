@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { NonRetryableSaveError } from "@/lib/save-errors";
 import { SaveQueueProvider, useSaveQueue } from "./save-queue-provider";
 
 function createDeferred() {
@@ -167,6 +168,57 @@ describe("SaveQueueProvider", () => {
       name: "Retry",
     });
     expect(retryButton.disabled).toBe(false);
+  });
+
+  it("continues the queue and shows a dismissible notice after a definitive error", async () => {
+    const failingSave = vi.fn(async () => {
+      throw new NonRetryableSaveError("This entry is too large to sync");
+    });
+    const nextSave = vi.fn(async () => {});
+    const getQueue = renderQueue();
+
+    act(() => {
+      getQueue().enqueueSave({ run: failingSave });
+      getQueue().enqueueSave({ run: nextSave });
+    });
+
+    await waitFor(() => expect(nextSave).toHaveBeenCalledTimes(1));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("This entry is too large to sync");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() =>
+      expect(dispatchBeforeUnload().defaultPrevented).toBe(false),
+    );
+  });
+
+  it("keeps earlier notices until dismissed when several tasks fail definitively", async () => {
+    const firstFailure = vi.fn(async () => {
+      throw new NonRetryableSaveError("First failure");
+    });
+    const secondFailure = vi.fn(async () => {
+      throw new NonRetryableSaveError("Second failure");
+    });
+    const getQueue = renderQueue();
+
+    act(() => {
+      getQueue().enqueueSave({ run: firstFailure });
+      getQueue().enqueueSave({ run: secondFailure });
+    });
+
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts[0].textContent).toContain("First failure");
+    expect(alerts[1].textContent).toContain("Second failure");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(1));
+    expect(screen.getByRole("alert").textContent).toContain("Second failure");
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
   it("uses the generic message when a save throws synchronously without one", async () => {

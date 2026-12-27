@@ -16,6 +16,7 @@ import {
   type PresenceIdentity,
 } from "./presence";
 import {
+  MAX_SYNC_UPDATE_BYTES,
   MAX_SYNC_UPDATE_CHUNK_BYTES,
   decodeUpdatePayload,
   encodeBase64,
@@ -30,6 +31,7 @@ const fakePersistence = vi.hoisted(() => {
   const state = {
     openRejects: false,
     syncResolves: true,
+    resolvePendingSync: null as (() => void) | null,
     destroyed: 0,
     names: [] as string[],
     onSync: null as
@@ -51,12 +53,19 @@ const fakePersistence = vi.hoisted(() => {
       this._db = state.openRejects
         ? Promise.reject(new Error("IndexedDB access denied"))
         : Promise.resolve({});
-      this.whenSynced = state.syncResolves
-        ? Promise.resolve().then(() => {
+      if (state.syncResolves) {
+        this.whenSynced = Promise.resolve().then(() => {
+          state.onSync?.(this, name, doc);
+          return this;
+        });
+      } else {
+        this.whenSynced = new Promise((resolve) => {
+          state.resolvePendingSync = () => {
             state.onSync?.(this, name, doc);
-            return this;
-          })
-        : new Promise(() => undefined);
+            resolve(this);
+          };
+        });
+      }
     }
 
     destroy(): Promise<void> {
@@ -177,6 +186,7 @@ type FakeIndexedDbTransaction = {
 type FakeIndexedDbHooks = {
   onReadWriteTransaction?: () => Promise<void> | void;
   abortOnWrite?: () => boolean;
+  onOpen?: (name: string) => Promise<void> | void;
 };
 
 // Simula solo lo que usa el puntero durable y la migración de caché: apertura,
@@ -194,88 +204,95 @@ function installFakeIndexedDb(hooks: FakeIndexedDbHooks = {}) {
         onsuccess: null,
         onerror: null,
       };
-      queueMicrotask(() => {
-        let store = databases.get(name);
-        const isNew = !store;
-        if (!store) {
-          store = new Map();
-          databases.set(name, store);
-        }
-        const storeData = store;
-        const database = {
-          objectStoreNames: { contains: () => !isNew },
-          createObjectStore: () => undefined,
-          close: () => undefined,
-          onversionchange: null as (() => void) | null,
-          transaction: (_storeName: string, mode?: string) => {
-            let writeAborted = false;
-            const transaction: FakeIndexedDbTransaction = {
-              oncomplete: null,
-              onerror: null,
-              onabort: null,
-              objectStore: () => ({
-                get: (key: string) => {
-                  const getRequest: FakeIndexedDbRequest = {
-                    onupgradeneeded: null,
-                    onsuccess: null,
-                    onerror: null,
-                  };
-                  queueMicrotask(() => {
-                    getRequest.result = storeData.get(key);
-                    getRequest.onsuccess?.();
-                  });
-                  return getRequest;
-                },
-                getAll: () => {
-                  const getAllRequest: FakeIndexedDbRequest = {
-                    onupgradeneeded: null,
-                    onsuccess: null,
-                    onerror: null,
-                  };
-                  queueMicrotask(() => {
-                    getAllRequest.result = Array.from(storeData.values());
-                    getAllRequest.onsuccess?.();
-                  });
-                  return getAllRequest;
-                },
-                put: (value: unknown, key: string) => {
-                  if (mode === "readwrite" && hooks.abortOnWrite?.()) {
-                    writeAborted = true;
-                    queueMicrotask(() => transaction.onabort?.());
-                    return;
-                  }
-                  storeData.set(key, value);
-                },
-              }),
-            };
-            const complete = () => {
-              queueMicrotask(() => {
+      const performOpen = () =>
+        queueMicrotask(() => {
+          let store = databases.get(name);
+          const isNew = !store;
+          if (!store) {
+            store = new Map();
+            databases.set(name, store);
+          }
+          const storeData = store;
+          const database = {
+            objectStoreNames: { contains: () => !isNew },
+            createObjectStore: () => undefined,
+            close: () => undefined,
+            onversionchange: null as (() => void) | null,
+            transaction: (_storeName: string, mode?: string) => {
+              let writeAborted = false;
+              const transaction: FakeIndexedDbTransaction = {
+                oncomplete: null,
+                onerror: null,
+                onabort: null,
+                objectStore: () => ({
+                  get: (key: string) => {
+                    const getRequest: FakeIndexedDbRequest = {
+                      onupgradeneeded: null,
+                      onsuccess: null,
+                      onerror: null,
+                    };
+                    queueMicrotask(() => {
+                      getRequest.result = storeData.get(key);
+                      getRequest.onsuccess?.();
+                    });
+                    return getRequest;
+                  },
+                  getAll: () => {
+                    const getAllRequest: FakeIndexedDbRequest = {
+                      onupgradeneeded: null,
+                      onsuccess: null,
+                      onerror: null,
+                    };
+                    queueMicrotask(() => {
+                      getAllRequest.result = Array.from(storeData.values());
+                      getAllRequest.onsuccess?.();
+                    });
+                    return getAllRequest;
+                  },
+                  put: (value: unknown, key: string) => {
+                    if (mode === "readwrite" && hooks.abortOnWrite?.()) {
+                      writeAborted = true;
+                      queueMicrotask(() => transaction.onabort?.());
+                      return;
+                    }
+                    storeData.set(key, value);
+                  },
+                }),
+              };
+              const complete = () => {
                 queueMicrotask(() => {
-                  if (!writeAborted) transaction.oncomplete?.();
+                  queueMicrotask(() => {
+                    if (!writeAborted) transaction.oncomplete?.();
+                  });
                 });
-              });
-            };
-            const pending =
-              mode === "readwrite" && hooks.onReadWriteTransaction
-                ? hooks.onReadWriteTransaction()
-                : undefined;
-            if (pending) {
-              void pending.then(complete);
-            } else {
-              complete();
-            }
-            return transaction;
-          },
-        };
-        request.result = database;
-        if (isNew) request.onupgradeneeded?.();
-        request.onsuccess?.();
-      });
+              };
+              const pending =
+                mode === "readwrite" && hooks.onReadWriteTransaction
+                  ? hooks.onReadWriteTransaction()
+                  : undefined;
+              if (pending) {
+                void pending.then(complete);
+              } else {
+                complete();
+              }
+              return transaction;
+            },
+          };
+          request.result = database;
+          if (isNew) request.onupgradeneeded?.();
+          request.onsuccess?.();
+        });
+      const openGate = hooks.onOpen?.(name);
+      if (openGate) {
+        void Promise.resolve(openGate).then(performOpen);
+      } else {
+        performOpen();
+      }
       return request;
     },
   };
   vi.stubGlobal("indexedDB", factory);
-  return { databases };
+  return { databases, factory };
 }
 
 beforeEach(() => {
@@ -283,6 +300,7 @@ beforeEach(() => {
   localStorage.clear();
   fakePersistence.state.openRejects = false;
   fakePersistence.state.syncResolves = true;
+  fakePersistence.state.resolvePendingSync = null;
   fakePersistence.state.destroyed = 0;
   fakePersistence.state.names = [];
   fakePersistence.state.onSync = null;
@@ -997,6 +1015,533 @@ describe("EntryCollaborationClient", () => {
       client.stop();
     }
   });
+
+  it("conserva la sesión hasta drenar los cambios pendientes al liberarla", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    let resolvePendingSync!: (response: Response) => void;
+    const pendingSync = new Promise<Response>((resolve) => {
+      resolvePendingSync = resolve;
+    });
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(() => pendingSync);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+      client.getBundle().doc.getMap("scratch").set("edit", "pendiente");
+      expect(client.hasPendingSyncWork()).toBe(true);
+
+      const releasePromise = client.release();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(fakePersistence.state.destroyed).toBe(0);
+
+      const request = parseRequest(fetchMock.mock.calls[1]);
+      expect(request.documents[0].update).toBeDefined();
+
+      resolvePendingSync(
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+      await releasePromise;
+
+      expect(fakePersistence.state.destroyed).toBe(1);
+      expect(client.hasPendingSyncWork()).toBe(false);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("mantiene viva la sesión para reintentar tras un fallo transitorio", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+      client.getBundle().doc.getMap("scratch").set("edit", "pendiente");
+
+      await expect(client.release()).rejects.toThrow("Failed to fetch");
+      expect(fakePersistence.state.destroyed).toBe(0);
+      expect(client.hasPendingSyncWork()).toBe(true);
+
+      await client.release();
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fakePersistence.state.destroyed).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("libera la sesión al recibir un error definitivo de recurso ausente", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ error: "Not found" }, 404),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+      client.getBundle().doc.getMap("scratch").set("edit", "pendiente");
+
+      await expect(client.release()).rejects.toThrow(
+        "This entry is no longer available",
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fakePersistence.state.destroyed).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("drena los cambios pendientes si release se llama después de stop", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+      client.getBundle().doc.getMap("scratch").set("edit", "pendiente");
+      client.stop();
+
+      await expect(client.release()).resolves.toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fakePersistence.state.destroyed).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("libera la sesión cuando el documento ya no cabe en una sincronización", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(jsonResponse({ error: "Too large" }, 413));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+      client
+        .getBundle()
+        .doc.getMap("scratch")
+        .set("large", "a".repeat(MAX_SYNC_UPDATE_BYTES + 100));
+
+      await expect(client.release()).rejects.toThrow(
+        "This entry is too large to sync",
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fakePersistence.state.destroyed).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("no reconecta el polling si la sesión se desconecta durante la inicialización", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      const startPromise = client.start();
+      client.detach();
+      await startPromise;
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      await client.release();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(fakePersistence.state.destroyed).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("drena también las ediciones hechas mientras hay una sincronización en vuelo", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    let resolveInFlight!: (response: Response) => void;
+    const inFlight = new Promise<Response>((resolve) => {
+      resolveInFlight = resolve;
+    });
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(() => inFlight)
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 3,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+      const scratch = client.getBundle().doc.getMap("scratch");
+      scratch.set("first", "uno");
+
+      const releasePromise = client.release();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      scratch.set("second", "dos");
+
+      resolveInFlight(
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+      await releasePromise;
+
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fakePersistence.state.destroyed).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("corta una sincronización colgada para que la cola pueda reintentar", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const okResponse = (version: number) =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      );
+    let hungSignal: AbortSignal | undefined;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => okResponse(1))
+      .mockImplementationOnce((_url: string, init?: RequestInit) => {
+        hungSignal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {});
+      })
+      .mockImplementationOnce(async () => okResponse(2));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+
+      vi.useFakeTimers();
+      try {
+        client.getBundle().doc.getMap("scratch").set("edit", "pendiente");
+        const releasePromise = client.release();
+        const releaseExpectation = expect(releasePromise).rejects.toThrow(
+          "Sync request timed out",
+        );
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(hungSignal?.aborted).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(15_000);
+        await releaseExpectation;
+        expect(hungSignal?.aborted).toBe(true);
+        expect(fakePersistence.state.destroyed).toBe(0);
+        expect(client.hasPendingSyncWork()).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      await expect(client.release()).resolves.toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(fakePersistence.state.destroyed).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("libera sin sincronizar de nuevo cuando no quedan cambios pendientes", async () => {
+    installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+      expect(client.hasPendingSyncWork()).toBe(false);
+
+      await client.release();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fakePersistence.state.destroyed).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("acota la liberación si IndexedDB no responde al preparar la persistencia", async () => {
+    vi.stubGlobal("indexedDB", {
+      open: () => ({
+        onsuccess: null,
+        onerror: null,
+        onupgradeneeded: null,
+      }),
+      databases: () => new Promise(() => {}),
+    });
+    const seeded = seedEntryDocument([paragraph("Base")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      vi.useFakeTimers();
+      try {
+        void client.start();
+        client.getBundle().doc.getMap("scratch").set("edit", "pendiente");
+        const releasePromise = client.release();
+        const releaseExpectation = expect(releasePromise).resolves.toBeUndefined();
+
+        await vi.advanceTimersByTimeAsync(6_000);
+        await releaseExpectation;
+
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(client.hasPendingSyncWork()).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      client.stop();
+    }
+  });
 });
 
 describe("persistencia IndexedDB", () => {
@@ -1039,6 +1584,622 @@ describe("persistencia IndexedDB", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(client.getSnapshot().status).toBe("synced");
       expect(fakePersistence.state.destroyed).toBe(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("continúa en memoria si IndexedDB no termina de sincronizar", async () => {
+    fakePersistence.state.syncResolves = false;
+
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [encodeBase64(encodeYjsState(seeded.doc))],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.start();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(fakePersistence.state.destroyed).toBe(0);
+    } finally {
+      client.stop();
+    }
+  }, 10_000);
+
+  it("reconcilia las ediciones locales recuperadas después del timeout de IndexedDB", async () => {
+    fakePersistence.state.syncResolves = false;
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    seeded.doc.getMap("scratch").set("server", "newer");
+    const serverState = encodeYjsState(seeded.doc);
+    const serverDoc = createEntryYDocFromState(serverState);
+    const cacheDoc = createEntryYDocFromState(serverState);
+    cacheDoc.getMap("scratch").set("local", "recovered");
+    const recoveredUpdate = Y.encodeStateAsUpdate(
+      cacheDoc,
+      Y.encodeStateVector(serverDoc),
+    );
+    cacheDoc.destroy();
+    serverDoc.destroy();
+    fakePersistence.state.onSync = (persistence, name, doc) => {
+      if (name !== "lorebook-entry:entry-1:g0") return;
+      Y.applyUpdate(doc as Y.Doc, recoveredUpdate, persistence);
+    };
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: serverState,
+      initialContent: [],
+    });
+
+    try {
+      vi.useFakeTimers();
+      try {
+        const startPromise = client.start();
+        await vi.advanceTimersByTimeAsync(3_000);
+        await startPromise;
+
+        expect(client.getSnapshot().status).toBe("synced");
+        expect(client.getSnapshot().hasPendingChanges).toBe(false);
+
+        fakePersistence.state.resolvePendingSync?.();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(client.getBundle().doc.getMap("scratch").get("local")).toBe(
+          "recovered",
+        );
+        expect(client.getSnapshot().hasPendingChanges).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("integra una caché recuperable que termina de leerse después del timeout", async () => {
+    let releaseRecoverableOpen!: () => void;
+    const recoverableOpen = new Promise<void>((resolve) => {
+      releaseRecoverableOpen = resolve;
+    });
+    const fake = installFakeIndexedDb({
+      onOpen: (name) =>
+        name === "lorebook-entry:entry-1:g0:c1" ? recoverableOpen : undefined,
+    });
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const previousResetDoc = createEntryYDocFromState(seeded.ydoc);
+    previousResetDoc.getMap("scratch").set("edit", "late-recovered");
+    const previousResetUpdate = encodeYjsState(previousResetDoc);
+    previousResetDoc.destroy();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 2 }]]),
+    );
+    fake.databases.set(
+      "lorebook-entry:entry-1:g0:c1",
+      new Map([["1", previousResetUpdate]]),
+    );
+    localStorage.setItem(
+      "lorebook-collab-persistence:entry-1",
+      JSON.stringify({ generation: 0, version: 2 }),
+    );
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 2,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 2,
+    });
+
+    try {
+      vi.useFakeTimers();
+      try {
+        const startPromise = client.start();
+        await vi.advanceTimersByTimeAsync(3_000);
+        await startPromise;
+
+        expect(
+          client.getBundle().doc.getMap("scratch").get("edit"),
+        ).toBeUndefined();
+        expect(client.getSnapshot().status).toBe("synced");
+
+        releaseRecoverableOpen();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(client.getBundle().doc.getMap("scratch").get("edit")).toBe(
+          "late-recovered",
+        );
+        expect(client.getSnapshot().status).toBe("pending");
+        expect(client.getSnapshot().hasPendingChanges).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("adopta el puntero durable que llega después del timeout y conserva las ediciones", async () => {
+    let releaseWrite!: () => void;
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    let notifyWriteStarted!: () => void;
+    const writeStarted = new Promise<void>((resolve) => {
+      notifyWriteStarted = resolve;
+    });
+    let holdWrites = false;
+    const fake = installFakeIndexedDb({
+      onReadWriteTransaction: () => {
+        if (!holdWrites) return undefined;
+        holdWrites = false;
+        notifyWriteStarted();
+        return writeGate;
+      },
+    });
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+      setItem: () => {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+    });
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const resetState = encodeYjsState(seeded.doc);
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 5 }]]),
+    );
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 5,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 0,
+                update: [encodeBase64(resetState)],
+                reset: true,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 3,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 5,
+    });
+
+    try {
+      await client.start();
+      expect(fakePersistence.state.names).toEqual([
+        "lorebook-entry:entry-1:g0:c5",
+      ]);
+
+      vi.useFakeTimers();
+      try {
+        holdWrites = true;
+        const retryPromise = client.retry();
+        await writeStarted;
+
+        const activeDoc = client.getBundle().doc;
+        activeDoc.getMap("scratch").set("edit", "during-pointer");
+        await vi.advanceTimersByTimeAsync(3_000);
+        await retryPromise;
+
+        expect(fakePersistence.state.names).toEqual([
+          "lorebook-entry:entry-1:g0:c5",
+        ]);
+        expect(activeDoc.getMap("scratch").get("edit")).toBe(
+          "during-pointer",
+        );
+        expect(client.getSnapshot().status).toBe("synced");
+        expect(parseRequest(fetchMock.mock.calls[2]).documents[0].update)
+          .toBeDefined();
+
+        releaseWrite();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(fakePersistence.state.names).toEqual([
+          "lorebook-entry:entry-1:g0:c5",
+          "lorebook-entry:entry-1:g0:c5",
+        ]);
+        expect(client.getBundle().doc.getMap("scratch").get("edit")).toBe(
+          "during-pointer",
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      releaseWrite();
+      client.stop();
+    }
+  });
+
+  it("recupera ediciones cuando el puntero durable llega después del timeout", async () => {
+    let releaseMetadataRead!: () => void;
+    const metadataReadGate = new Promise<void>((resolve) => {
+      releaseMetadataRead = resolve;
+    });
+    let metadataOpenCount = 0;
+    const fake = installFakeIndexedDb({
+      onOpen: (name) => {
+        if (name !== "lorebook-collab-persistence-meta") return undefined;
+        metadataOpenCount += 1;
+        return metadataOpenCount === 1 ? metadataReadGate : undefined;
+      },
+    });
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const serverState = encodeYjsState(seeded.doc);
+    const cacheDoc = createEntryYDocFromState(serverState);
+    cacheDoc.getMap("scratch").set("edit", "recovered-after-timeout");
+    const recoveredUpdate = Y.encodeStateAsUpdate(
+      cacheDoc,
+      Y.encodeStateVector(seeded.doc),
+    );
+    cacheDoc.destroy();
+    fake.databases.set(
+      "lorebook-collab-persistence-meta",
+      new Map([["entry-1", { generation: 0, version: 2 }]]),
+    );
+    fakePersistence.state.onSync = (persistence, name, doc) => {
+      if (name !== "lorebook-entry:entry-1:g0:c2") return;
+      Y.applyUpdate(doc as Y.Doc, recoveredUpdate, persistence);
+    };
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 2,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: serverState,
+      initialContent: [],
+      initialVersion: 2,
+    });
+
+    try {
+      vi.useFakeTimers();
+      try {
+        const startPromise = client.start();
+        await vi.advanceTimersByTimeAsync(3_000);
+        await startPromise;
+
+        expect(
+          client.getBundle().doc.getMap("scratch").get("edit"),
+        ).toBeUndefined();
+        expect(client.getSnapshot().status).toBe("synced");
+
+        releaseMetadataRead();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(fakePersistence.state.names).toContain(
+          "lorebook-entry:entry-1:g0:c2",
+        );
+        expect(client.getBundle().doc.getMap("scratch").get("edit")).toBe(
+          "recovered-after-timeout",
+        );
+        expect(client.getSnapshot().status).toBe("pending");
+        expect(client.getSnapshot().hasPendingChanges).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("descarta la inicialización anterior si un reset cambia el documento", async () => {
+    let releaseMetadataRead!: () => void;
+    const metadataReadGate = new Promise<void>((resolve) => {
+      releaseMetadataRead = resolve;
+    });
+    let releaseDatabases!: () => void;
+    const databasesGate = new Promise<void>((resolve) => {
+      releaseDatabases = resolve;
+    });
+    let metadataOpenCount = 0;
+    const fake = installFakeIndexedDb({
+      onOpen: (name) => {
+        if (name !== "lorebook-collab-persistence-meta") return undefined;
+        metadataOpenCount += 1;
+        return metadataOpenCount === 1 ? metadataReadGate : undefined;
+      },
+    });
+    const originalDatabases = fake.factory.databases;
+    fake.factory.databases = () =>
+      databasesGate.then(() => originalDatabases());
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const resetDoc = createEntryYDocFromState(seeded.ydoc);
+    resetDoc.getMap("scratch").set("server", "from-reset");
+    const resetState = encodeYjsState(resetDoc);
+    resetDoc.destroy();
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 5,
+              generation: 1,
+              update: [encodeBase64(resetState)],
+              reset: true,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 4,
+    });
+
+    try {
+      vi.useFakeTimers();
+      try {
+        const startPromise = client.start();
+        await vi.advanceTimersByTimeAsync(3_000);
+        await startPromise;
+
+        expect(client.getSnapshot().generation).toBe(1);
+        expect(fakePersistence.state.names).toEqual([
+          "lorebook-entry:entry-1:g1:c5",
+        ]);
+
+        releaseMetadataRead();
+        releaseDatabases();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(fakePersistence.state.names).toEqual([
+          "lorebook-entry:entry-1:g1:c5",
+        ]);
+        expect(client.getSnapshot().generation).toBe(1);
+        expect(client.getSnapshot().status).toBe("synced");
+        expect(
+          client.getBundle().doc.getMap("scratch").get("server"),
+        ).toBe("from-reset");
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("no marca cambios falsos si la recuperación tardía coincide con un borrado remoto", async () => {
+    fakePersistence.state.syncResolves = false;
+    const base = seedEntryDocument([paragraph("Hola")]);
+    base.doc.getMap("scratch").set("note", "valor");
+    const clientState = encodeYjsState(base.doc);
+    base.doc.getMap("scratch").delete("note");
+    const serverDoc = createEntryYDocFromState(clientState);
+    serverDoc.getMap("scratch").delete("note");
+    const serverState = encodeYjsState(serverDoc);
+    serverDoc.destroy();
+    base.doc.destroy();
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [encodeBase64(serverState)],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: clientState,
+      initialContent: [],
+    });
+
+    try {
+      vi.useFakeTimers();
+      try {
+        const startPromise = client.start();
+        await vi.advanceTimersByTimeAsync(3_000);
+        await startPromise;
+
+        expect(client.getSnapshot().status).toBe("synced");
+        expect(client.getSnapshot().hasPendingChanges).toBe(false);
+
+        fakePersistence.state.resolvePendingSync?.();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(client.getSnapshot().status).toBe("synced");
+        expect(client.getSnapshot().hasPendingChanges).toBe(false);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("conserva el nombre de recuperación si la persistencia del reset no abre a tiempo", async () => {
+    const fake = installFakeIndexedDb();
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 1,
+                update: [encodeBase64(encodeYjsState(seeded.doc))],
+                reset: true,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+      initialVersion: 1,
+    });
+
+    try {
+      await client.start();
+      fakePersistence.state.syncResolves = false;
+
+      vi.useFakeTimers();
+      try {
+        const retryPromise = client.retry();
+        await vi.advanceTimersByTimeAsync(3_000);
+        await retryPromise;
+
+        expect(client.getSnapshot().generation).toBe(1);
+        client
+          .getBundle()
+          .doc.getMap("scratch")
+          .set("large", "a".repeat(MAX_SYNC_UPDATE_BYTES + 100));
+
+        await expect(client.release()).rejects.toThrow(
+          "This entry is too large to sync",
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+
+      await waitForDispose();
+      const recoveryStore = fake.databases.get("lorebook-entry:entry-1:g1:c2");
+      expect(recoveryStore).toBeDefined();
+      expect(
+        Array.from(recoveryStore?.values() ?? []).some(
+          (value) => value instanceof Uint8Array,
+        ),
+      ).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
       client.stop();
     }

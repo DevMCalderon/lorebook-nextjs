@@ -10,6 +10,10 @@ import {
 } from "y-protocols/awareness";
 import * as Y from "yjs";
 import {
+  isRetryableSaveError,
+  NonRetryableSaveError,
+} from "../save-errors";
+import {
   createEntryYDocFromState,
   createEmptyStateVector,
   seedEntryDocument,
@@ -33,6 +37,9 @@ import {
 } from "./yjs-document";
 
 const AUTOSAVE_DEBOUNCE_MS = 1500;
+const PERSISTENCE_SYNC_TIMEOUT_MS = 3000;
+const PERSISTENCE_POINTER_TIMEOUT_MS = 3000;
+const SYNC_REQUEST_TIMEOUT_MS = 15000;
 const REMOTE_ORIGIN = Symbol("remote-sync");
 const ACK_STORAGE_PREFIX = "lorebook-collab-ack";
 const PERSISTENCE_CACHE_STORAGE_PREFIX = "lorebook-collab-persistence";
@@ -675,17 +682,68 @@ function getAckStorageKey(entryId: string, generation: number): string {
 // con IndexedDB bloqueado cubre el comportamiento real.
 async function waitForPersistenceSync(
   persistence: IndexeddbPersistence,
-): Promise<void> {
+  timeoutMs?: number,
+): Promise<boolean> {
   const openPromise = (
     persistence as IndexeddbPersistence & { _db?: Promise<unknown> }
   )._db;
-  if (!openPromise) {
+  const ready = (async () => {
+    if (openPromise) await openPromise;
     await persistence.whenSynced;
-    return;
+  })();
+
+  if (timeoutMs === undefined) {
+    await ready;
+    return true;
   }
 
-  await openPromise;
-  await persistence.whenSynced;
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      ready.then(() => true),
+      new Promise<false>((resolve) => {
+        timeout = setTimeout(() => resolve(false), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+
+// Espera acotada para la preparación de persistencia: si IndexedDB no abre a
+// tiempo, la sesión sigue en memoria y la recuperación se reconcilia al llegar.
+async function waitForPersistenceRecord(
+  promise: Promise<PersistenceCacheRecord>,
+  timeoutMs: number,
+): Promise<PersistenceCacheRecord | null> {
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<null>((resolve) => {
+        timeout = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+
+async function waitForPersistenceStep(
+  promise: Promise<void>,
+  timeoutMs: number,
+): Promise<boolean> {
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise.then(() => true),
+      new Promise<false>((resolve) => {
+        timeout = setTimeout(() => resolve(false), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
 }
 
 export class EntryCollaborationClient {
@@ -699,6 +757,7 @@ export class EntryCollaborationClient {
   private awareness: Awareness;
   private persistence: IndexeddbPersistence | null = null;
   private persistenceReadyPromise: Promise<void> = Promise.resolve();
+  private persistenceStartupDelayed = false;
   private replacementPersistenceName: string | null = null;
 
   private version: number;
@@ -708,6 +767,7 @@ export class EntryCollaborationClient {
   private ignoredEntryNameSyncRequestSerial = -1;
   private seedBlocks: Block[] | null;
   private ackedStateVector: Uint8Array | null;
+  private ackedDeleteSet: ReturnType<typeof Y.createDeleteSetFromStructStore>;
   private dirty = false;
   private localRevision = 0;
   private instanceId = 0;
@@ -722,10 +782,12 @@ export class EntryCollaborationClient {
 
   private started = false;
   private stopped = false;
+  private releasing = false;
   private disposed = false;
   private initialized = false;
   private pollingAttached = false;
   private initPromise: Promise<void> | null = null;
+  private releasePromise: Promise<void> | null = null;
 
   private readonly handleDocUpdate = (
     _update: Uint8Array,
@@ -779,6 +841,7 @@ export class EntryCollaborationClient {
     this.ackedStateVector = options.initialYdoc
       ? encodeYjsStateVector(this.doc)
       : this.loadAckedStateVector();
+    this.ackedDeleteSet = Y.createDeleteSetFromStructStore(this.doc.store);
     this.snapshot = {
       status: "connecting",
       error: null,
@@ -840,6 +903,7 @@ export class EntryCollaborationClient {
       this.disposeTimer = null;
     }
     this.stopped = false;
+    this.releasing = false;
 
     if (!this.initPromise) {
       this.started = true;
@@ -858,16 +922,75 @@ export class EntryCollaborationClient {
 
   stop(): void {
     this.stopped = true;
-    this.detachPolling();
-    if (typeof window !== "undefined") {
-      window.removeEventListener("online", this.handleOnline);
-      window.removeEventListener("offline", this.handleOffline);
-    }
+    this.detach();
     if (!this.disposeTimer) {
       this.disposeTimer = setTimeout(() => {
         this.disposeTimer = null;
         this.dispose();
       }, 0);
+    }
+  }
+
+  // Deja de escuchar la UI sin destruir el documento: el drenado posterior
+  // puede seguir usando la sesión para subir cambios pendientes.
+  detach(): void {
+    if (this.disposed) return;
+    this.releasing = true;
+    this.detachPolling();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", this.handleOnline);
+      window.removeEventListener("offline", this.handleOffline);
+    }
+    this.clearDebounceTimer();
+  }
+
+  hasPendingSyncWork(): boolean {
+    return !this.disposed && (this.dirty || this.seedBlocks !== null);
+  }
+
+  release(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    if (this.releasePromise) return this.releasePromise;
+    if (this.disposeTimer) {
+      clearTimeout(this.disposeTimer);
+      this.disposeTimer = null;
+    }
+    this.stopped = false;
+    this.detach();
+    const releasePromise = this.drainBeforeRelease().finally(() => {
+      if (this.releasePromise === releasePromise) {
+        this.releasePromise = null;
+      }
+    });
+    this.releasePromise = releasePromise;
+    return releasePromise;
+  }
+
+  private async drainBeforeRelease(): Promise<void> {
+    try {
+      if (this.initPromise) {
+        await waitForPersistenceStep(
+          this.initPromise,
+          PERSISTENCE_SYNC_TIMEOUT_MS,
+        );
+      }
+      if (this.disposed) return;
+
+      while (
+        !this.disposed &&
+        !this.stopped &&
+        (this.dirty || this.seedBlocks !== null)
+      ) {
+        await this.syncNow();
+      }
+      if (!this.disposed && !this.stopped) {
+        this.dispose();
+      }
+    } catch (error) {
+      if (!isRetryableSaveError(error)) {
+        this.dispose();
+      }
+      throw error;
     }
   }
 
@@ -883,13 +1006,32 @@ export class EntryCollaborationClient {
     return this.syncNow();
   }
 
+  private async waitForPersistenceReady(): Promise<void> {
+    if (this.persistenceStartupDelayed) return;
+    const ready = await waitForPersistenceStep(
+      this.persistenceReadyPromise,
+      PERSISTENCE_SYNC_TIMEOUT_MS,
+    );
+    if (!ready) {
+      this.persistenceStartupDelayed = true;
+    }
+  }
+
+  private startReplacementPersistence(persistenceName: string): void {
+    this.replacementPersistenceName = persistenceName;
+    this.persistenceStartupDelayed = false;
+    this.persistenceReadyPromise =
+      this.startPersistenceForCurrentDoc(persistenceName);
+  }
+
   private async initialize(): Promise<void> {
     if (this.disposed) return;
     this.setSnapshot({ status: "connecting", error: null });
+    this.persistenceStartupDelayed = false;
     this.persistenceReadyPromise = this.startInitialPersistence();
-    await this.persistenceReadyPromise;
+    await this.waitForPersistenceReady();
     this.initialized = true;
-    if (this.disposed || this.stopped) return;
+    if (this.disposed || this.stopped || this.releasing) return;
 
     this.attachPolling();
     try {
@@ -971,10 +1113,30 @@ export class EntryCollaborationClient {
     return awareness;
   }
 
+  private isCurrentDocument(doc: Y.Doc, generation: number): boolean {
+    return !this.disposed && this.doc === doc && this.generation === generation;
+  }
+
+  private applyRecoveredPersistenceDoc(
+    legacyDoc: Y.Doc,
+    targetDoc: Y.Doc,
+    targetGeneration: number,
+  ): void {
+    if (!this.isCurrentDocument(targetDoc, targetGeneration)) return;
+    try {
+      filterLegacyPersistenceDoc(this.doc, legacyDoc);
+    } catch {
+      // Una caché histórica dañada no debe impedir abrir la caché actual.
+    }
+  }
+
   private async startInitialPersistence(): Promise<void> {
-    const persistenceName = await this.resolveInitialPersistenceName();
-    if (this.disposed) return;
-    const legacyName = getPersistenceName(this.entryId, this.generation);
+    const initialDoc = this.doc;
+    const initialGeneration = this.generation;
+    const persistenceName =
+      await this.resolveInitialPersistenceName(initialGeneration);
+    if (!this.isCurrentDocument(initialDoc, initialGeneration)) return;
+    const legacyName = getPersistenceName(this.entryId, initialGeneration);
     const resetVersion = parseResetPersistenceVersion(
       persistenceName,
       `${legacyName}:c`,
@@ -982,17 +1144,17 @@ export class EntryCollaborationClient {
     if (resetVersion !== null) {
       const recoverableDocs = await readRecoverablePersistenceDocs(
         this.entryId,
-        this.generation,
+        initialGeneration,
         resetVersion,
       );
       try {
-        if (this.disposed) return;
+        if (!this.isCurrentDocument(initialDoc, initialGeneration)) return;
         for (const legacyDoc of recoverableDocs) {
-          try {
-            filterLegacyPersistenceDoc(this.doc, legacyDoc);
-          } catch {
-            // Una caché histórica dañada no debe impedir abrir la caché actual.
-          }
+          this.applyRecoveredPersistenceDoc(
+            legacyDoc,
+            initialDoc,
+            initialGeneration,
+          );
         }
       } finally {
         for (const legacyDoc of recoverableDocs) {
@@ -1000,11 +1162,13 @@ export class EntryCollaborationClient {
         }
       }
     }
-    if (this.disposed) return;
+    if (!this.isCurrentDocument(initialDoc, initialGeneration)) return;
     await this.startPersistenceForCurrentDoc(persistenceName);
   }
 
-  private async resolveInitialPersistenceName(): Promise<string> {
+  private async resolveInitialPersistenceName(
+    generation: number,
+  ): Promise<string> {
     if (this.initialHasServerDoc) {
       const stored = await readPersistenceCacheRecord(this.entryId);
       if (stored) {
@@ -1015,10 +1179,10 @@ export class EntryCollaborationClient {
           this.entryId,
           stored,
         );
-        if (effective.generation === this.generation) {
+        if (effective.generation === generation) {
           return getResetPersistenceName(
             this.entryId,
-            this.generation,
+            generation,
             effective.version,
           );
         }
@@ -1028,57 +1192,101 @@ export class EntryCollaborationClient {
       // publicación del puntero.
       const orphanVersion = await findLatestResetPersistenceVersion(
         this.entryId,
-        this.generation,
+        generation,
       );
       if (orphanVersion !== null) {
         return getResetPersistenceName(
           this.entryId,
-          this.generation,
+          generation,
           orphanVersion,
         );
       }
     }
     // Sin puntero se conserva el nombre histórico para no abandonar cachés
     // existentes con ediciones que aún no se sincronizaron.
-    return getPersistenceName(this.entryId, this.generation);
+    return getPersistenceName(this.entryId, generation);
+  }
+
+  private clearReplacementPersistenceName(persistenceName: string): void {
+    if (this.replacementPersistenceName === persistenceName) {
+      this.replacementPersistenceName = null;
+    }
   }
 
   private async startPersistenceForCurrentDoc(
     persistenceName: string,
   ): Promise<void> {
-    if (typeof indexedDB === "undefined") return;
+    if (typeof indexedDB === "undefined") {
+      this.clearReplacementPersistenceName(persistenceName);
+      return;
+    }
 
     let persistence: IndexeddbPersistence | null = null;
     try {
-      const confirmedDeleteSet = Y.createDeleteSetFromStructStore(
-        this.doc.store,
-      );
-      persistence = new IndexeddbPersistence(persistenceName, this.doc);
-      this.persistence = persistence;
-      await waitForPersistenceSync(persistence);
-      if (this.disposed || this.persistence !== persistence) return;
-      // y-indexeddb aplica las ediciones recuperadas con el proveedor como
-      // origen, que handleDocUpdate ignora; si superan el estado confirmado
-      // hay que marcarlas como pendientes para que flush y la UI las vean.
-      const pendingUpdate = encodeYjsDiff(
+      const openedPersistence = new IndexeddbPersistence(
+        persistenceName,
         this.doc,
-        this.ackedStateVector ?? createEmptyStateVector(),
       );
-      const decodedPending = Y.decodeUpdate(pendingUpdate);
-      const recoveredDeleteSet = Y.createDeleteSetFromStructStore(
-        this.doc.store,
+      persistence = openedPersistence;
+      this.persistence = openedPersistence;
+      const reconcileRecoveredChanges = () => {
+        if (this.disposed || this.persistence !== openedPersistence) return;
+        // y-indexeddb aplica las ediciones recuperadas con el proveedor como
+        // origen, que handleDocUpdate ignora; si superan el estado confirmado
+        // hay que marcarlas como pendientes para que flush y la UI las vean.
+        const pendingUpdate = encodeYjsDiff(
+          this.doc,
+          this.ackedStateVector ?? createEmptyStateVector(),
+        );
+        const decodedPending = Y.decodeUpdate(pendingUpdate);
+        const recoveredDeleteSet = Y.createDeleteSetFromStructStore(
+          this.doc.store,
+        );
+        if (
+          decodedPending.structs.length > 0 ||
+          !Y.equalDeleteSets(this.ackedDeleteSet, recoveredDeleteSet)
+        ) {
+          this.markLocalChange();
+        }
+      };
+      const synced = await waitForPersistenceSync(
+        openedPersistence,
+        PERSISTENCE_SYNC_TIMEOUT_MS,
       );
-      if (
-        decodedPending.structs.length > 0 ||
-        !Y.equalDeleteSets(confirmedDeleteSet, recoveredDeleteSet)
-      ) {
-        this.markLocalChange();
+      if (this.disposed) {
+        if (this.persistence === openedPersistence) {
+          this.persistence = null;
+        }
+        this.clearReplacementPersistenceName(persistenceName);
+        void openedPersistence.destroy().catch(() => {});
+        return;
       }
+      if (this.persistence !== openedPersistence) return;
+      if (!synced) {
+        // No bloqueamos la sincronización en memoria ni destruimos el
+        // proveedor: si la lectura termina después, reconciliamos sus cambios.
+        void waitForPersistenceSync(openedPersistence)
+          .then(() => {
+            reconcileRecoveredChanges();
+            this.clearReplacementPersistenceName(persistenceName);
+          })
+          .catch(() => {
+            if (this.persistence === openedPersistence) {
+              this.persistence = null;
+            }
+            this.clearReplacementPersistenceName(persistenceName);
+            void openedPersistence.destroy().catch(() => {});
+          });
+        return;
+      }
+      reconcileRecoveredChanges();
+      this.clearReplacementPersistenceName(persistenceName);
     } catch {
       // Sin IndexedDB la edición sigue funcionando en memoria.
       if (persistence && this.persistence === persistence) {
         this.persistence = null;
       }
+      this.clearReplacementPersistenceName(persistenceName);
       if (persistence) {
         void persistence.destroy().catch(() => {});
       }
@@ -1137,6 +1345,7 @@ export class EntryCollaborationClient {
       });
     }
     this.clearDebounceTimer();
+    if (this.stopped || this.releasing || this.disposed) return;
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
       this.triggerSync();
@@ -1201,7 +1410,7 @@ export class EntryCollaborationClient {
   }
 
   private async performSync(): Promise<void> {
-    await this.persistenceReadyPromise;
+    await this.waitForPersistenceReady();
     if (this.disposed) return;
 
     this.clearDebounceTimer();
@@ -1217,24 +1426,35 @@ export class EntryCollaborationClient {
 
     let response: SyncResponse;
     const syncRequestSerial = ++this.syncRequestSerial;
+    const requestController = new AbortController();
+    let requestTimeout: ReturnType<typeof setTimeout> | null = null;
+    const timeoutRejection = new Promise<never>((_, reject) => {
+      requestTimeout = setTimeout(() => {
+        requestController.abort();
+        reject(new Error("Sync request timed out"));
+      }, SYNC_REQUEST_TIMEOUT_MS);
+    });
     try {
       const request = this.buildRequest();
-      const result = await fetch(
-        `/api/entries/${encodeURIComponent(this.entryId)}/sync`,
-        {
+      const result = await Promise.race([
+        fetch(`/api/entries/${encodeURIComponent(this.entryId)}/sync`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(request),
           credentials: "same-origin",
           cache: "no-store",
-        },
-      );
+          signal: requestController.signal,
+        }),
+        timeoutRejection,
+      ]);
 
       if (!result.ok) {
         throw new HttpSyncError(result.status);
       }
 
-      const parsed = syncResponseSchema.safeParse(await result.json());
+      const parsed = syncResponseSchema.safeParse(
+        await Promise.race([result.json(), timeoutRejection]),
+      );
       if (!parsed.success) {
         throw new Error("Invalid sync response");
       }
@@ -1252,12 +1472,28 @@ export class EntryCollaborationClient {
                   ? "This entry is too large to sync"
                   : "Could not sync",
         });
+        if (
+          error.status === 400 ||
+          error.status === 404 ||
+          error.status === 410 ||
+          error.status === 413
+        ) {
+          throw new NonRetryableSaveError(
+            error.status === 413
+              ? "This entry is too large to sync"
+              : error.status === 400
+                ? "Could not sync"
+                : "This entry is no longer available",
+          );
+        }
       } else if (error instanceof TypeError) {
         this.setSnapshot({ status: "offline", error: null });
       } else {
         this.setSnapshot({ status: "error", error: "Could not sync" });
       }
       throw error;
+    } finally {
+      if (requestTimeout) clearTimeout(requestTimeout);
     }
 
     if (this.disposed || this.stopped) return;
@@ -1322,6 +1558,7 @@ export class EntryCollaborationClient {
       this.dirty = false;
       const stateVector = encodeYjsStateVector(this.doc);
       this.ackedStateVector = stateVector;
+      this.ackedDeleteSet = Y.createDeleteSetFromStructStore(this.doc.store);
       this.storeAckedStateVector(stateVector);
       this.setSnapshot({
         status: "synced",
@@ -1388,6 +1625,7 @@ export class EntryCollaborationClient {
     this.localRevision = 0;
     this.instanceId += 1;
     this.ackedStateVector = encodeYjsStateVector(newDoc);
+    this.ackedDeleteSet = Y.createDeleteSetFromStructStore(newDoc.store);
     this.storeAckedStateVector(this.ackedStateVector);
     this.doc.on("update", this.handleDocUpdate);
     this.setSnapshot({
@@ -1405,12 +1643,16 @@ export class EntryCollaborationClient {
     // antigua con el documento canónico aunque la generación no cambie. Si el
     // puntero ya apunta a un reset más reciente de la misma generación, se
     // reutiliza esa identidad para que la recarga no pierda ediciones locales.
-    let effectiveRecord: PersistenceCacheRecord;
+    const pointerRecordPromise = writePersistenceCacheRecord(this.entryId, {
+      generation: nextGeneration,
+      version: nextVersion,
+    });
+    let effectiveRecord: PersistenceCacheRecord | null;
     try {
-      effectiveRecord = await writePersistenceCacheRecord(this.entryId, {
-        generation: nextGeneration,
-        version: nextVersion,
-      });
+      effectiveRecord = await waitForPersistenceRecord(
+        pointerRecordPromise,
+        PERSISTENCE_POINTER_TIMEOUT_MS,
+      );
     } catch (error) {
       await oldPersistenceDestroyed;
       oldDoc.destroy();
@@ -1421,17 +1663,57 @@ export class EntryCollaborationClient {
     oldDoc.destroy();
     if (this.disposed) return;
 
-    const persistenceName = getResetPersistenceNameForRecord(
-      this.entryId,
-      nextGeneration,
-      nextVersion,
-      effectiveRecord,
+    if (effectiveRecord === null) {
+      // Si el puntero durable tarda, no abrimos una caché provisional que la
+      // siguiente recarga podría no encontrar: esperamos el registro efectivo
+      // y las ediciones hechas mientras tanto quedarán en memoria hasta abrirla.
+      void pointerRecordPromise
+        .then((lateRecord) => {
+          if (
+            this.disposed ||
+            this.doc !== newDoc ||
+            this.generation !== nextGeneration
+          ) {
+            return;
+          }
+          this.startReplacementPersistence(
+            getResetPersistenceNameForRecord(
+              this.entryId,
+              nextGeneration,
+              nextVersion,
+              lateRecord,
+            ),
+          );
+        })
+        .catch(() => {
+          if (
+            this.disposed ||
+            this.doc !== newDoc ||
+            this.generation !== nextGeneration
+          ) {
+            return;
+          }
+          this.startReplacementPersistence(
+            getResetPersistenceNameForRecord(
+              this.entryId,
+              nextGeneration,
+              nextVersion,
+              provisionalRecord,
+            ),
+          );
+        });
+      return;
+    }
+
+    this.startReplacementPersistence(
+      getResetPersistenceNameForRecord(
+        this.entryId,
+        nextGeneration,
+        nextVersion,
+        effectiveRecord,
+      ),
     );
-    this.replacementPersistenceName = persistenceName;
-    this.persistenceReadyPromise =
-      this.startPersistenceForCurrentDoc(persistenceName);
-    await this.persistenceReadyPromise;
-    this.replacementPersistenceName = null;
+    await this.waitForPersistenceReady();
   }
 
   private applyPeers(peers: PresencePeer[]): void {

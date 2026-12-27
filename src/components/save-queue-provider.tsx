@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { isRetryableSaveError } from "@/lib/save-errors";
 import {
   beginNextSaveTask,
   completeActiveSaveTask,
@@ -40,6 +41,11 @@ type SaveQueueAlertState = {
   retrying: boolean;
 };
 
+type SaveQueueNotice = {
+  id: number;
+  message: string;
+};
+
 type SaveQueueContextValue = {
   enqueueSave: (options: EnqueueSaveOptions) => void;
   retryFailedSave: () => void;
@@ -56,11 +62,13 @@ export function SaveQueueProvider({ children }: { children: ReactNode }) {
   const queueRef = useRef<SaveQueueState>(createSaveQueueState());
   const mountedRef = useRef(true);
   const nextTaskIdRef = useRef(0);
+  const nextNoticeIdRef = useRef(0);
   const pendingSourcesRef = useRef(new Set<() => boolean>());
   const pumpRef = useRef<() => void>(() => {});
   const [alertState, setAlertState] = useState<SaveQueueAlertState | null>(
     null,
   );
+  const [notices, setNotices] = useState<SaveQueueNotice[]>([]);
 
   const publishQueueState = useCallback(
     (state: SaveQueueState, options: { keepAlert?: boolean } = {}) => {
@@ -92,12 +100,29 @@ export function SaveQueueProvider({ children }: { children: ReactNode }) {
       void (async () => {
         try {
           await task.run();
-        } catch {
-          // El fallo no se silencia: pausa la cola y alimenta el aviso global.
+        } catch (error) {
           if (!mountedRef.current) return;
-          publishQueueState(
-            failActiveSaveTask(queueRef.current, task.id),
-          );
+          if (!isRetryableSaveError(error)) {
+            // Un rechazo definitivo no bloquea las tareas siguientes, pero se
+            // avisa al usuario en lugar de presentarlo como guardado. Cada
+            // aviso se conserva hasta que el usuario lo descarte.
+            nextNoticeIdRef.current += 1;
+            const notice: SaveQueueNotice = {
+              id: nextNoticeIdRef.current,
+              message:
+                error instanceof Error && error.message.trim().length > 0
+                  ? error.message
+                  : DEFAULT_FAILURE_MESSAGE,
+            };
+            setNotices((current) => [...current, notice]);
+            publishQueueState(
+              completeActiveSaveTask(queueRef.current, task.id),
+            );
+            pumpRef.current();
+            return;
+          }
+          // El fallo no se silencia: pausa la cola y alimenta el aviso global.
+          publishQueueState(failActiveSaveTask(queueRef.current, task.id));
           return;
         }
 
@@ -228,6 +253,34 @@ export function SaveQueueProvider({ children }: { children: ReactNode }) {
           >
             {alertState.retrying ? "Retrying..." : "Retry"}
           </Button>
+        </div>
+      ) : notices.length > 0 ? (
+        <div className="fixed inset-x-4 bottom-4 z-[60] mx-auto flex max-w-md flex-col gap-2">
+          {notices.map((notice) => (
+            <div
+              key={notice.id}
+              role="alert"
+              className="flex items-start gap-3 rounded-lg border border-border bg-background p-4 text-sm shadow-lg"
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-destructive"
+              />
+              <p className="min-w-0 flex-1 break-words">{notice.message}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setNotices((current) =>
+                    current.filter((item) => item.id !== notice.id),
+                  )
+                }
+              >
+                Dismiss
+              </Button>
+            </div>
+          ))}
         </div>
       ) : null}
     </SaveQueueContext.Provider>
