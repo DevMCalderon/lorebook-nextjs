@@ -1536,9 +1536,13 @@ export class EntryCollaborationClient {
     const oldDoc = this.doc;
     const oldPersistence = this.persistence;
     const oldPersistenceDestroyed = oldPersistence
-      ? oldPersistence.destroy().catch(() => {
-          // Si IndexedDB falla, el documento nuevo sigue siendo válido en memoria.
-        })
+      ? withTimeout<void>(
+          oldPersistence.destroy().catch(() => {
+            // Si IndexedDB falla, el documento nuevo sigue siendo válido en memoria.
+          }),
+          undefined,
+          PERSISTENCE_SYNC_TIMEOUT_MS,
+        )
       : Promise.resolve();
     const provisionalRecord = pickNewerPersistenceRecord(
       { generation: nextGeneration, version: nextVersion },

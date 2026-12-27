@@ -4176,6 +4176,98 @@ describe("persistencia IndexedDB", () => {
     }
   });
 
+  it("no bloquea el reset si la persistencia anterior nunca termina de destruirse", async () => {
+    installFakeIndexedDb();
+    const initial = seedEntryDocument([paragraph("Original")]);
+    const restored = seedEntryDocument([paragraph("Restaurada")]);
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 0,
+                update: [encodeBase64(encodeYjsState(restored.doc))],
+                reset: true,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 3,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: initial.ydoc,
+      initialContent: [],
+      initialVersion: 1,
+    });
+
+    try {
+      await client.start();
+      fakePersistence.state.onDestroy = () => new Promise<void>(() => {});
+      vi.useFakeTimers();
+      try {
+        const retryPromise = client.retry();
+        await vi.advanceTimersByTimeAsync(3_000);
+        await retryPromise;
+
+        const activeDoc = client.getBundle().doc;
+        expect(deriveEntryDocumentState(activeDoc).plainText).toBe(
+          "Restaurada",
+        );
+
+        appendParagraphText(activeDoc, " editada");
+        const releasePromise = client.release();
+        await vi.advanceTimersByTimeAsync(0);
+        await releasePromise;
+
+        expect(parseRequest(fetchMock.mock.calls[2]).documents[0].update)
+          .toBeDefined();
+        expect(client.getSnapshot().status).toBe("synced");
+        expect(client.getSnapshot().hasPendingChanges).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      fakePersistence.state.onDestroy = null;
+      client.stop();
+    }
+  });
+
   it("descarta las ediciones anteriores al reemplazo y termina sincronizado sin ediciones nuevas", async () => {
     const initial = seedEntryDocument([paragraph("Original")]);
     const restored = seedEntryDocument([paragraph("Restaurada")]);
