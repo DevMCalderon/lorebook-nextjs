@@ -41,11 +41,6 @@ type SaveQueueAlertState = {
   retrying: boolean;
 };
 
-type SaveQueueNotice = {
-  id: number;
-  message: string;
-};
-
 type SaveQueueContextValue = {
   enqueueSave: (options: EnqueueSaveOptions) => void;
   retryFailedSave: () => void;
@@ -62,13 +57,12 @@ export function SaveQueueProvider({ children }: { children: ReactNode }) {
   const queueRef = useRef<SaveQueueState>(createSaveQueueState());
   const mountedRef = useRef(true);
   const nextTaskIdRef = useRef(0);
-  const nextNoticeIdRef = useRef(0);
   const pendingSourcesRef = useRef(new Set<() => boolean>());
   const pumpRef = useRef<() => void>(() => {});
   const [alertState, setAlertState] = useState<SaveQueueAlertState | null>(
     null,
   );
-  const [notices, setNotices] = useState<SaveQueueNotice[]>([]);
+  const [notices, setNotices] = useState<string[]>([]);
 
   const publishQueueState = useCallback(
     (state: SaveQueueState, options: { keepAlert?: boolean } = {}) => {
@@ -104,17 +98,14 @@ export function SaveQueueProvider({ children }: { children: ReactNode }) {
           if (!mountedRef.current) return;
           if (!isRetryableSaveError(error)) {
             // Un rechazo definitivo no bloquea las tareas siguientes, pero se
-            // avisa al usuario en lugar de presentarlo como guardado. Cada
-            // aviso se conserva hasta que el usuario lo descarte.
-            nextNoticeIdRef.current += 1;
-            const notice: SaveQueueNotice = {
-              id: nextNoticeIdRef.current,
-              message:
-                error instanceof Error && error.message.trim().length > 0
-                  ? error.message
-                  : DEFAULT_FAILURE_MESSAGE,
-            };
-            setNotices((current) => [...current, notice]);
+            // avisa en lugar de presentarlo como guardado. Cada aviso dura
+            // hasta que el usuario lo descarta.
+            setNotices((current) => [
+              ...current,
+              error instanceof Error && error.message.trim().length > 0
+                ? error.message
+                : DEFAULT_FAILURE_MESSAGE,
+            ]);
             publishQueueState(
               completeActiveSaveTask(queueRef.current, task.id),
             );
@@ -256,9 +247,9 @@ export function SaveQueueProvider({ children }: { children: ReactNode }) {
         </div>
       ) : notices.length > 0 ? (
         <div className="fixed inset-x-4 bottom-4 z-[60] mx-auto flex max-w-md flex-col gap-2">
-          {notices.map((notice) => (
+          {notices.map((notice, noticeIndex) => (
             <div
-              key={notice.id}
+              key={`${noticeIndex}-${notice}`}
               role="alert"
               className="flex items-start gap-3 rounded-lg border border-border bg-background p-4 text-sm shadow-lg"
             >
@@ -266,14 +257,14 @@ export function SaveQueueProvider({ children }: { children: ReactNode }) {
                 aria-hidden="true"
                 className="mt-0.5 size-4 shrink-0 text-destructive"
               />
-              <p className="min-w-0 flex-1 break-words">{notice.message}</p>
+              <p className="min-w-0 flex-1 break-words">{notice}</p>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={() =>
                   setNotices((current) =>
-                    current.filter((item) => item.id !== notice.id),
+                    current.filter((_, index) => index !== noticeIndex),
                   )
                 }
               >

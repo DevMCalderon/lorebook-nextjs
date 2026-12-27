@@ -116,7 +116,6 @@ export function useCollaborativeEntry({
   useEffect(() => {
     if (releaseTimerRef.current) {
       clearTimeout(releaseTimerRef.current);
-      releaseTimerRef.current = null;
     }
     const unsubscribe = client.subscribe((nextSnapshot) => {
       snapshotRef.current = nextSnapshot;
@@ -136,17 +135,14 @@ export function useCollaborativeEntry({
       // dejamos una vuelta para cancelar si la sesión vuelve a montarse. El
       // aviso de cierre sigue registrado hasta transferir la tarea a la cola.
       releaseTimerRef.current = setTimeout(() => {
-        releaseTimerRef.current = null;
         if (client.hasPendingSyncWork()) {
           client.detach();
           enqueueSave({ run: () => client.release() });
         } else {
           client.stop();
         }
+        unregisterPendingRef.current = null;
         unregisterPending();
-        if (unregisterPendingRef.current === unregisterPending) {
-          unregisterPendingRef.current = null;
-        }
       }, 0);
     };
   }, [client, enqueueSave, registerPendingSave]);

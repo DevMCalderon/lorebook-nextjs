@@ -682,63 +682,27 @@ function getAckStorageKey(entryId: string, generation: number): string {
 // con IndexedDB bloqueado cubre el comportamiento real.
 async function waitForPersistenceSync(
   persistence: IndexeddbPersistence,
-  timeoutMs?: number,
-): Promise<boolean> {
+): Promise<void> {
   const openPromise = (
     persistence as IndexeddbPersistence & { _db?: Promise<unknown> }
   )._db;
-  const ready = (async () => {
-    if (openPromise) await openPromise;
-    await persistence.whenSynced;
-  })();
-
-  if (timeoutMs === undefined) {
-    await ready;
-    return true;
-  }
-
-  let timeout: ReturnType<typeof setTimeout> | null = null;
-  try {
-    return await Promise.race([
-      ready.then(() => true),
-      new Promise<false>((resolve) => {
-        timeout = setTimeout(() => resolve(false), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timeout) clearTimeout(timeout);
-  }
+  if (openPromise) await openPromise;
+  await persistence.whenSynced;
 }
 
-// Espera acotada para la preparación de persistencia: si IndexedDB no abre a
-// tiempo, la sesión sigue en memoria y la recuperación se reconcilia al llegar.
-async function waitForPersistenceRecord(
-  promise: Promise<PersistenceCacheRecord>,
+// Si IndexedDB no abre o no responde a tiempo, la sesión sigue en memoria y la
+// recuperación se reconcilia cuando la lectura termina.
+async function withTimeout<T>(
+  promise: Promise<T>,
+  fallback: T,
   timeoutMs: number,
-): Promise<PersistenceCacheRecord | null> {
+): Promise<T> {
   let timeout: ReturnType<typeof setTimeout> | null = null;
   try {
     return await Promise.race([
       promise,
-      new Promise<null>((resolve) => {
-        timeout = setTimeout(() => resolve(null), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timeout) clearTimeout(timeout);
-  }
-}
-
-async function waitForPersistenceStep(
-  promise: Promise<void>,
-  timeoutMs: number,
-): Promise<boolean> {
-  let timeout: ReturnType<typeof setTimeout> | null = null;
-  try {
-    return await Promise.race([
-      promise.then(() => true),
-      new Promise<false>((resolve) => {
-        timeout = setTimeout(() => resolve(false), timeoutMs);
+      new Promise<T>((resolve) => {
+        timeout = setTimeout(() => resolve(fallback), timeoutMs);
       }),
     ]);
   } finally {
@@ -957,20 +921,18 @@ export class EntryCollaborationClient {
     }
     this.stopped = false;
     this.detach();
-    const releasePromise = this.drainBeforeRelease().finally(() => {
-      if (this.releasePromise === releasePromise) {
-        this.releasePromise = null;
-      }
+    this.releasePromise = this.drainBeforeRelease().finally(() => {
+      this.releasePromise = null;
     });
-    this.releasePromise = releasePromise;
-    return releasePromise;
+    return this.releasePromise;
   }
 
   private async drainBeforeRelease(): Promise<void> {
     try {
       if (this.initPromise) {
-        await waitForPersistenceStep(
+        await withTimeout<void>(
           this.initPromise,
+          undefined,
           PERSISTENCE_SYNC_TIMEOUT_MS,
         );
       }
@@ -1008,8 +970,9 @@ export class EntryCollaborationClient {
 
   private async waitForPersistenceReady(): Promise<void> {
     if (this.persistenceStartupDelayed) return;
-    const ready = await waitForPersistenceStep(
-      this.persistenceReadyPromise,
+    const ready = await withTimeout(
+      this.persistenceReadyPromise.then(() => true),
+      false,
       PERSISTENCE_SYNC_TIMEOUT_MS,
     );
     if (!ready) {
@@ -1117,19 +1080,6 @@ export class EntryCollaborationClient {
     return !this.disposed && this.doc === doc && this.generation === generation;
   }
 
-  private applyRecoveredPersistenceDoc(
-    legacyDoc: Y.Doc,
-    targetDoc: Y.Doc,
-    targetGeneration: number,
-  ): void {
-    if (!this.isCurrentDocument(targetDoc, targetGeneration)) return;
-    try {
-      filterLegacyPersistenceDoc(this.doc, legacyDoc);
-    } catch {
-      // Una caché histórica dañada no debe impedir abrir la caché actual.
-    }
-  }
-
   private async startInitialPersistence(): Promise<void> {
     const initialDoc = this.doc;
     const initialGeneration = this.generation;
@@ -1150,11 +1100,11 @@ export class EntryCollaborationClient {
       try {
         if (!this.isCurrentDocument(initialDoc, initialGeneration)) return;
         for (const legacyDoc of recoverableDocs) {
-          this.applyRecoveredPersistenceDoc(
-            legacyDoc,
-            initialDoc,
-            initialGeneration,
-          );
+          try {
+            filterLegacyPersistenceDoc(this.doc, legacyDoc);
+          } catch {
+            // Una caché histórica dañada no debe impedir abrir la caché actual.
+          }
         }
       } finally {
         for (const legacyDoc of recoverableDocs) {
@@ -1249,8 +1199,9 @@ export class EntryCollaborationClient {
           this.markLocalChange();
         }
       };
-      const synced = await waitForPersistenceSync(
-        openedPersistence,
+      const synced = await withTimeout(
+        waitForPersistenceSync(openedPersistence).then(() => true),
+        false,
         PERSISTENCE_SYNC_TIMEOUT_MS,
       );
       if (this.disposed) {
@@ -1461,30 +1412,22 @@ export class EntryCollaborationClient {
       response = parsed.data;
     } catch (error) {
       if (error instanceof HttpSyncError) {
-        this.setSnapshot({
-          status: "error",
-          error:
-            error.status === 401
-              ? "Could not sync: session expired"
-              : error.status === 404 || error.status === 410
-                ? "This entry is no longer available"
-                : error.status === 413
-                  ? "This entry is too large to sync"
-                  : "Could not sync",
-        });
+        const message =
+          error.status === 401
+            ? "Could not sync: session expired"
+            : error.status === 404 || error.status === 410
+              ? "This entry is no longer available"
+              : error.status === 413
+                ? "This entry is too large to sync"
+                : "Could not sync";
+        this.setSnapshot({ status: "error", error: message });
         if (
           error.status === 400 ||
           error.status === 404 ||
           error.status === 410 ||
           error.status === 413
         ) {
-          throw new NonRetryableSaveError(
-            error.status === 413
-              ? "This entry is too large to sync"
-              : error.status === 400
-                ? "Could not sync"
-                : "This entry is no longer available",
-          );
+          throw new NonRetryableSaveError(message);
         }
       } else if (error instanceof TypeError) {
         this.setSnapshot({ status: "offline", error: null });
@@ -1649,8 +1592,9 @@ export class EntryCollaborationClient {
     });
     let effectiveRecord: PersistenceCacheRecord | null;
     try {
-      effectiveRecord = await waitForPersistenceRecord(
+      effectiveRecord = await withTimeout<PersistenceCacheRecord | null>(
         pointerRecordPromise,
+        null,
         PERSISTENCE_POINTER_TIMEOUT_MS,
       );
     } catch (error) {
