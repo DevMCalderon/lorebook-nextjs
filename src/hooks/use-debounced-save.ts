@@ -8,16 +8,31 @@ export type SaveStatus = "idle" | "unsaved" | "saving" | "saved";
 type Options = {
   delay?: number;
   onError?: (error: unknown) => void;
+  // Debe permanecer estable mientras viva el hook: identifica el recurso para
+  // que una instancia nueva invalide tareas viejas de guardado pendientes.
+  saveKey?: string;
+  isRetryableError?: (error: unknown) => boolean;
 };
+
+let lastSaveVersion = 0;
+const latestSaveVersionByKey = new Map<string, number>();
+
+function nextSaveVersion(): number {
+  lastSaveVersion += 1;
+  return lastSaveVersion;
+}
 
 export function useDebouncedSave(
   save: () => Promise<void>,
-  { delay = 1500, onError }: Options = {},
+  { delay = 1500, onError, saveKey, isRetryableError }: Options = {},
 ) {
-  const { registerPendingSave } = useSaveQueue();
+  const { enqueueSave, registerPendingSave } = useSaveQueue();
   const [status, setStatus] = useState<SaveStatus>("idle");
   const saveRef = useRef(save);
   const onErrorRef = useRef(onError);
+  const saveKeyRef = useRef(saveKey);
+  const isRetryableErrorRef = useRef(isRetryableError);
+  const saveVersionRef = useRef<number | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingRef = useRef(false);
   const inFlightRef = useRef<Promise<void> | null>(null);
@@ -28,6 +43,8 @@ export function useDebouncedSave(
   useEffect(() => {
     saveRef.current = save;
     onErrorRef.current = onError;
+    saveKeyRef.current = saveKey;
+    isRetryableErrorRef.current = isRetryableError;
   });
 
   const clearTimer = useCallback(() => {
@@ -58,6 +75,9 @@ export function useDebouncedSave(
     clearTimer();
     pendingRef.current = false;
 
+    const saveKey = saveKeyRef.current;
+    const saveVersion = saveVersionRef.current;
+
     if (mountedRef.current) setStatus("saving");
 
     const savePromise = (async () => {
@@ -68,6 +88,13 @@ export function useDebouncedSave(
 
     try {
       await savePromise;
+      if (
+        saveKey !== undefined &&
+        saveVersion !== null &&
+        latestSaveVersionByKey.get(saveKey) === saveVersion
+      ) {
+        latestSaveVersionByKey.delete(saveKey);
+      }
       // Si el usuario escribió mientras se guardaba, todavía hay cambios
       // pendientes y el estado no debe decir "Saved".
       if (mountedRef.current) {
@@ -90,6 +117,13 @@ export function useDebouncedSave(
   const scheduleSave = useCallback(() => {
     pendingRef.current = true;
     if (mountedRef.current) setStatus("unsaved");
+
+    const saveKey = saveKeyRef.current;
+    if (saveKey !== undefined) {
+      const version = nextSaveVersion();
+      saveVersionRef.current = version;
+      latestSaveVersionByKey.set(saveKey, version);
+    }
 
     clearTimer();
     timeoutRef.current = setTimeout(() => {
@@ -137,26 +171,73 @@ export function useDebouncedSave(
       mountedRef.current = false;
       clearTimer();
 
-      if (!pendingRef.current) return;
-      pendingRef.current = false;
+      const inFlightSave = inFlightRef.current;
+      const hadPendingChanges = pendingRef.current;
+      if (!hadPendingChanges && !inFlightSave) return;
 
-      // Un cleanup no puede esperar. Encadenamos después del guardado que ya
-      // esté en vuelo para que la última escritura sea la más reciente.
-      const pendingSave = (async () => {
-        if (inFlightRef.current) {
-          try {
-            await inFlightRef.current;
-          } catch {
-            // runSave ya reportó el error.
-          }
+      const saveKey = saveKeyRef.current;
+      const saveVersion = saveVersionRef.current;
+      const isSuperseded = () =>
+        saveKey !== undefined &&
+        saveVersion !== null &&
+        latestSaveVersionByKey.get(saveKey) !== saveVersion;
+      const releaseSaveVersion = () => {
+        if (
+          saveKey !== undefined &&
+          saveVersion !== null &&
+          latestSaveVersionByKey.get(saveKey) === saveVersion
+        ) {
+          latestSaveVersionByKey.delete(saveKey);
         }
+      };
 
-        await saveRef.current();
-      })();
+      // Un cleanup no puede esperar: entregamos el guardado a la cola global
+      // para que sobreviva al desmontaje y, si falla, ofrezca Retry.
+      pendingRef.current = false;
+      let needsSave = hadPendingChanges;
 
-      void pendingSave.catch((error) => onErrorRef.current?.(error));
+      enqueueSave({
+        run: async () => {
+          // Esperamos al guardado en vuelo para que la última escritura sea la
+          // más reciente; si falló, hay que reintentar lo pendiente. La tarea
+          // sigue activa mientras espera para no retirar el aviso de cierre.
+          if (inFlightSave) {
+            try {
+              await inFlightSave;
+            } catch {
+              needsSave = true;
+            }
+          }
+
+          if (isSuperseded() || !needsSave) {
+            needsSave = false;
+            pendingRef.current = false;
+            return;
+          }
+
+          try {
+            await saveRef.current();
+            needsSave = false;
+            pendingRef.current = false;
+            releaseSaveVersion();
+          } catch (error) {
+            if (
+              isRetryableErrorRef.current &&
+              !isRetryableErrorRef.current(error)
+            ) {
+              needsSave = false;
+              pendingRef.current = false;
+              releaseSaveVersion();
+              return;
+            }
+            needsSave = true;
+            pendingRef.current = true;
+            throw error;
+          }
+        },
+      });
     };
-  }, [clearTimer]);
+  }, [clearTimer, enqueueSave]);
 
   return { status, scheduleSave, flush, hasPendingChanges };
 }

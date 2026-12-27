@@ -81,6 +81,7 @@ export function SceneEditorInner({
   const { status: nameStatus, scheduleSave, flush } = useDebouncedSave(
     saveSceneName,
     {
+      saveKey: `scene-name:${sceneId}`,
       onError: () => setError("Could not save the scene."),
     },
   );
