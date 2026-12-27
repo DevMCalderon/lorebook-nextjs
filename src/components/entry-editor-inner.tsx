@@ -263,6 +263,15 @@ export function EntryEditorInner({
     flush: flushLocalSave,
     hasPendingChanges: hasPendingLocalSave,
   } = useDebouncedSave(performSave, {
+    saveKey: `entry-title:${entryId}`,
+    // Un guardado viejo no debe pisar a una instancia nueva del editor, y los
+    // errores de validación o entry borrada no se arreglan reintentando.
+    isRetryableError: (error) =>
+      !(error instanceof EntryTitleValidationError) &&
+      !(
+        error instanceof EntrySaveError &&
+        error.message === "Entry not found."
+      ),
     onError: (error) => {
       if (error instanceof EntryTitleValidationError) return;
       setSaveError(

@@ -1,11 +1,17 @@
 "use server";
 
+// Acciones de scenes: lectura, creación y cambio de nombre; los recursos
+// ausentes se reportan como resultado para que el cliente no los reintente.
 import { prisma } from "@/lib/prisma";
 import { requireUserId } from "@/lib/require-user-id";
 import { normalizeSceneName } from "@/lib/scene-names";
 import type { Block } from "@blocknote/core";
 import { z } from "zod";
-import type { SceneDetail, SceneListItem } from "./scene-types";
+import type {
+  NotFoundResult,
+  SceneDetail,
+  SceneListItem,
+} from "./scene-types";
 
 const entryIdSchema = z.string().min(1);
 const sceneIdSchema = z.string().min(1);
@@ -89,10 +95,14 @@ export async function getScene(
   };
 }
 
+export type CreateSceneResult =
+  | { ok: true; sceneId: string }
+  | NotFoundResult;
+
 export async function createScene(
   entryId: string,
   name: string,
-): Promise<string> {
+): Promise<CreateSceneResult> {
   const userId = await requireUserId();
   const parsedEntryId = entryIdSchema.parse(entryId);
 
@@ -106,7 +116,7 @@ export async function createScene(
   });
 
   if (!entry) {
-    throw new Error("Entry not found.");
+    return { ok: false, code: "not_found", error: "Entry not found." };
   }
 
   const scene = await prisma.scene.create({
@@ -117,10 +127,15 @@ export async function createScene(
     select: { id: true },
   });
 
-  return scene.id;
+  return { ok: true, sceneId: scene.id };
 }
 
-export async function updateSceneName(id: string, name: string): Promise<void> {
+export type UpdateSceneNameResult = { ok: true } | NotFoundResult;
+
+export async function updateSceneName(
+  id: string,
+  name: string,
+): Promise<UpdateSceneNameResult> {
   const userId = await requireUserId();
   const sceneId = sceneIdSchema.parse(id);
 
@@ -133,6 +148,8 @@ export async function updateSceneName(id: string, name: string): Promise<void> {
   });
 
   if (updated.count === 0) {
-    throw new Error("Scene not found.");
+    return { ok: false, code: "not_found", error: "Scene not found." };
   }
+
+  return { ok: true };
 }

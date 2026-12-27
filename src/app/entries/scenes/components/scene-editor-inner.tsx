@@ -1,5 +1,7 @@
 "use client";
 
+// Editor de scene: nombre y fragmentos con autosave; los recursos ausentes se
+// convierten en errores definitivos para no pausar la cola global.
 import { useRef, useState, type ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Clapperboard, Plus, X } from "lucide-react";
@@ -21,6 +23,7 @@ import {
   type SaveStatus,
 } from "@/hooks/use-debounced-save";
 import { reconcileFragmentOrder } from "@/lib/fragment-order";
+import { NonRetryableSaveError } from "@/lib/save-errors";
 import {
   combineSaveStatuses,
   hasPendingSave,
@@ -75,12 +78,14 @@ export function SceneEditorInner({
   const createPromisesRef = useRef(new Map<string, Promise<string>>());
 
   async function saveSceneName() {
-    await updateSceneName(sceneId, nameRef.current);
+    const result = await updateSceneName(sceneId, nameRef.current);
+    if (!result.ok) throw new NonRetryableSaveError(result.error);
   }
 
   const { status: nameStatus, scheduleSave, flush } = useDebouncedSave(
     saveSceneName,
     {
+      saveKey: `scene-name:${sceneId}`,
       onError: () => setError("Could not save the scene."),
     },
   );
@@ -115,7 +120,9 @@ export function SceneEditorInner({
     if (existing) return existing;
 
     const creation = createFragment(sceneId)
-      .then((fragment) => {
+      .then((result) => {
+        if (!result.ok) throw new NonRetryableSaveError(result.error);
+        const { fragment } = result;
         setFragments((current) =>
           reconcileFragmentOrder(
             current.map((item) =>
@@ -148,7 +155,8 @@ export function SceneEditorInner({
     content: FragmentData["content"],
   ) {
     const persistedId = await ensureFragmentCreated(localId, serverId);
-    await updateFragment(persistedId, title, content);
+    const result = await updateFragment(persistedId, title, content);
+    if (!result.ok) throw new NonRetryableSaveError(result.error);
   }
 
   function handleNewFragment() {

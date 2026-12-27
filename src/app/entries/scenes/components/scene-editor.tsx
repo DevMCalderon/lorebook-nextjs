@@ -12,5 +12,5 @@ const SceneEditorInner = dynamic(
 );
 
 export function SceneEditor(props: SceneEditorProps) {
-  return <SceneEditorInner {...props} />;
+  return <SceneEditorInner key={props.sceneId} {...props} />;
 }
