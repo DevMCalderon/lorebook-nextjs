@@ -1490,7 +1490,7 @@ describe("EntryCollaborationClient", () => {
     }
   });
 
-  it("acota la liberación si IndexedDB no responde al preparar la persistencia", async () => {
+  it("acota la liberación y falla de forma reintentable si IndexedDB no responde al preparar la persistencia", async () => {
     vi.stubGlobal("indexedDB", {
       open: () => ({
         onsuccess: null,
@@ -1528,13 +1528,15 @@ describe("EntryCollaborationClient", () => {
         void client.start();
         client.getBundle().doc.getMap("scratch").set("edit", "pendiente");
         const releasePromise = client.release();
-        const releaseExpectation = expect(releasePromise).resolves.toBeUndefined();
+        const releaseExpectation = expect(releasePromise).rejects.toThrow(
+          "Local changes are still loading",
+        );
 
         await vi.advanceTimersByTimeAsync(6_000);
         await releaseExpectation;
 
         expect(fetchMock).toHaveBeenCalledTimes(1);
-        expect(client.hasPendingSyncWork()).toBe(false);
+        expect(client.hasPendingSyncWork()).toBe(true);
       } finally {
         vi.useRealTimers();
       }
@@ -1683,6 +1685,261 @@ describe("persistencia IndexedDB", () => {
           "recovered",
         );
         expect(client.getSnapshot().hasPendingChanges).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("libera la sesión después de incorporar una recuperación pendiente que termina a tiempo", async () => {
+    fakePersistence.state.syncResolves = false;
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    seeded.doc.getMap("scratch").set("server", "newer");
+    const serverState = encodeYjsState(seeded.doc);
+    const serverDoc = createEntryYDocFromState(serverState);
+    const cacheDoc = createEntryYDocFromState(serverState);
+    cacheDoc.getMap("scratch").set("local", "recovered");
+    const recoveredUpdate = Y.encodeStateAsUpdate(
+      cacheDoc,
+      Y.encodeStateVector(serverDoc),
+    );
+    cacheDoc.destroy();
+    serverDoc.destroy();
+    fakePersistence.state.onSync = (persistence, name, doc) => {
+      if (name !== "lorebook-entry:entry-1:g0") return;
+      Y.applyUpdate(doc as Y.Doc, recoveredUpdate, persistence);
+    };
+    const okResponse = (version: number) =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      );
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => okResponse(1))
+      .mockImplementationOnce(async () => okResponse(2))
+      .mockImplementationOnce(async () => okResponse(3));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: serverState,
+      initialContent: [],
+    });
+
+    try {
+      vi.useFakeTimers();
+      try {
+        const startPromise = client.start();
+        await vi.advanceTimersByTimeAsync(3_000);
+        await startPromise;
+
+        client.getBundle().doc.getMap("scratch").set("edit", "pendiente");
+        await client.flush();
+        expect(client.getSnapshot().hasPendingChanges).toBe(false);
+        expect(client.hasPendingSyncWork()).toBe(true);
+
+        let releaseSettled = false;
+        const releasePromise = client.release().finally(() => {
+          releaseSettled = true;
+        });
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(releaseSettled).toBe(false);
+        expect(fakePersistence.state.destroyed).toBe(0);
+
+        fakePersistence.state.resolvePendingSync?.();
+        await vi.advanceTimersByTimeAsync(0);
+        await releasePromise;
+
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        expect(
+          parseRequest(fetchMock.mock.calls[2]).documents[0].update,
+        ).toBeDefined();
+        expect(fakePersistence.state.destroyed).toBe(1);
+        expect(client.hasPendingSyncWork()).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("falla de forma reintentable si la recuperación pendiente no termina a tiempo", async () => {
+    fakePersistence.state.syncResolves = false;
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    seeded.doc.getMap("scratch").set("server", "newer");
+    const serverState = encodeYjsState(seeded.doc);
+    const serverDoc = createEntryYDocFromState(serverState);
+    const cacheDoc = createEntryYDocFromState(serverState);
+    cacheDoc.getMap("scratch").set("local", "recovered");
+    const recoveredUpdate = Y.encodeStateAsUpdate(
+      cacheDoc,
+      Y.encodeStateVector(serverDoc),
+    );
+    cacheDoc.destroy();
+    serverDoc.destroy();
+    fakePersistence.state.onSync = (persistence, name, doc) => {
+      if (name !== "lorebook-entry:entry-1:g0") return;
+      Y.applyUpdate(doc as Y.Doc, recoveredUpdate, persistence);
+    };
+    const withinOneCall = (version: number) =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      );
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => withinOneCall(1))
+      .mockImplementationOnce(async () => withinOneCall(2));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: serverState,
+      initialContent: [],
+    });
+
+    try {
+      vi.useFakeTimers();
+      try {
+        const startPromise = client.start();
+        await vi.advanceTimersByTimeAsync(3_000);
+        await startPromise;
+
+        const releaseOutcome = client.release().then(
+          () => null,
+          (error: unknown) => error,
+        );
+        await vi.advanceTimersByTimeAsync(3_000);
+        const releaseError = await releaseOutcome;
+
+        expect(releaseError).toBeInstanceOf(Error);
+        expect((releaseError as Error).message).toBe(
+          "Local changes are still loading. Please try again.",
+        );
+        expect(fakePersistence.state.destroyed).toBe(0);
+        expect(client.hasPendingSyncWork()).toBe(true);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+
+        fakePersistence.state.resolvePendingSync?.();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(client.getBundle().doc.getMap("scratch").get("local")).toBe(
+          "recovered",
+        );
+        expect(client.getSnapshot().hasPendingChanges).toBe(true);
+
+        await client.release();
+
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(
+          parseRequest(fetchMock.mock.calls[1]).documents[0].update,
+        ).toBeDefined();
+        expect(fakePersistence.state.destroyed).toBe(1);
+        expect(client.hasPendingSyncWork()).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("no rechaza la liberación si un reset reemplaza la recuperación pendiente", async () => {
+    installFakeIndexedDb();
+    fakePersistence.state.syncResolves = false;
+    const initial = seedEntryDocument([paragraph("Hola")]);
+    const restored = seedEntryDocument([paragraph("Restaurada")]);
+    let resolveReset!: (response: Response) => void;
+    const resetResponse = new Promise<Response>((resolve) => {
+      resolveReset = resolve;
+    });
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 1,
+                generation: 0,
+                update: [],
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      )
+      .mockImplementationOnce(() => resetResponse);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: encodeYjsState(initial.doc),
+      initialContent: [],
+    });
+
+    try {
+      vi.useFakeTimers();
+      try {
+        const startPromise = client.start();
+        await vi.advanceTimersByTimeAsync(3_000);
+        await startPromise;
+
+        fakePersistence.state.syncResolves = true;
+        const retryPromise = client.retry();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+
+        let releaseSettled = false;
+        const releasePromise = client.release().finally(() => {
+          releaseSettled = true;
+        });
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(releaseSettled).toBe(false);
+
+        resolveReset(
+          jsonResponse(
+            syncResponseSchema.parse({
+              documents: [
+                {
+                  documentId: "entry-1",
+                  version: 2,
+                  generation: 0,
+                  update: [encodeBase64(encodeYjsState(restored.doc))],
+                  reset: true,
+                },
+              ],
+              entryName: "Entry",
+            }),
+          ),
+        );
+        await retryPromise;
+        await vi.advanceTimersByTimeAsync(2_000);
+        await releasePromise;
+
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(fakePersistence.state.destroyed).toBeGreaterThanOrEqual(1);
+        expect(client.hasPendingSyncWork()).toBe(false);
       } finally {
         vi.useRealTimers();
       }

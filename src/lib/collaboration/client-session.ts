@@ -721,6 +721,8 @@ export class EntryCollaborationClient {
   private awareness: Awareness;
   private persistence: IndexeddbPersistence | null = null;
   private persistenceReadyPromise: Promise<void> = Promise.resolve();
+  private persistencePending = false;
+  private persistenceStartupId = 0;
   private persistenceStartupDelayed = false;
   private replacementPersistenceName: string | null = null;
 
@@ -909,7 +911,10 @@ export class EntryCollaborationClient {
   }
 
   hasPendingSyncWork(): boolean {
-    return !this.disposed && (this.dirty || this.seedBlocks !== null);
+    return (
+      !this.disposed &&
+      (this.dirty || this.seedBlocks !== null || this.persistencePending)
+    );
   }
 
   release(): Promise<void> {
@@ -938,12 +943,26 @@ export class EntryCollaborationClient {
       }
       if (this.disposed) return;
 
-      while (
-        !this.disposed &&
-        !this.stopped &&
-        (this.dirty || this.seedBlocks !== null)
-      ) {
-        await this.syncNow();
+      while (!this.disposed && !this.stopped) {
+        if (this.dirty || this.seedBlocks !== null) {
+          await this.syncNow();
+          continue;
+        }
+        const recovered = await this.waitForPendingRecovery();
+        if (this.disposed) return;
+        if (!recovered) {
+          throw new Error(
+            "Local changes are still loading. Please try again.",
+          );
+        }
+        if (
+          this.dirty ||
+          this.seedBlocks !== null ||
+          this.persistencePending
+        ) {
+          continue;
+        }
+        break;
       }
       if (!this.disposed && !this.stopped) {
         this.dispose();
@@ -980,18 +999,45 @@ export class EntryCollaborationClient {
     }
   }
 
+  private trackPersistenceStartup(task: Promise<void>): void {
+    const startupId = ++this.persistenceStartupId;
+    this.persistencePending = true;
+    this.persistenceReadyPromise = task.finally(() => {
+      if (this.persistenceStartupId === startupId) {
+        this.persistencePending = false;
+      }
+    });
+  }
+
+  private async waitForPendingRecovery(): Promise<boolean> {
+    if (!this.persistencePending) return true;
+    const startupId = this.persistenceStartupId;
+    const recovered = await withTimeout(
+      this.persistenceReadyPromise.then(() => true),
+      false,
+      PERSISTENCE_SYNC_TIMEOUT_MS,
+    );
+    // Un reset puede reemplazar la tarea mientras se espera: hay que evaluar
+    // la recuperación vigente, no solo la que se capturó al empezar.
+    if (this.persistenceStartupId !== startupId) {
+      return this.waitForPendingRecovery();
+    }
+    return recovered;
+  }
+
   private startReplacementPersistence(persistenceName: string): void {
     this.replacementPersistenceName = persistenceName;
     this.persistenceStartupDelayed = false;
-    this.persistenceReadyPromise =
-      this.startPersistenceForCurrentDoc(persistenceName);
+    this.trackPersistenceStartup(
+      this.startPersistenceForCurrentDoc(persistenceName),
+    );
   }
 
   private async initialize(): Promise<void> {
     if (this.disposed) return;
     this.setSnapshot({ status: "connecting", error: null });
     this.persistenceStartupDelayed = false;
-    this.persistenceReadyPromise = this.startInitialPersistence();
+    this.trackPersistenceStartup(this.startInitialPersistence());
     await this.waitForPersistenceReady();
     this.initialized = true;
     if (this.disposed || this.stopped || this.releasing) return;
@@ -1199,11 +1245,9 @@ export class EntryCollaborationClient {
           this.markLocalChange();
         }
       };
-      const synced = await withTimeout(
-        waitForPersistenceSync(openedPersistence).then(() => true),
-        false,
-        PERSISTENCE_SYNC_TIMEOUT_MS,
-      );
+      // La espera completa queda registrada para release(); la UI deja de
+      // bloquearse mediante waitForPersistenceReady().
+      await waitForPersistenceSync(openedPersistence);
       if (this.disposed) {
         if (this.persistence === openedPersistence) {
           this.persistence = null;
@@ -1213,23 +1257,6 @@ export class EntryCollaborationClient {
         return;
       }
       if (this.persistence !== openedPersistence) return;
-      if (!synced) {
-        // No bloqueamos la sincronización en memoria ni destruimos el
-        // proveedor: si la lectura termina después, reconciliamos sus cambios.
-        void waitForPersistenceSync(openedPersistence)
-          .then(() => {
-            reconcileRecoveredChanges();
-            this.clearReplacementPersistenceName(persistenceName);
-          })
-          .catch(() => {
-            if (this.persistence === openedPersistence) {
-              this.persistence = null;
-            }
-            this.clearReplacementPersistenceName(persistenceName);
-            void openedPersistence.destroy().catch(() => {});
-          });
-        return;
-      }
       reconcileRecoveredChanges();
       this.clearReplacementPersistenceName(persistenceName);
     } catch {
