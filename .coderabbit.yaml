@@ -1,17 +1,259 @@
-# Ajusta las revisiones automáticas de CodeRabbit en los PR (esquema v2).
-# La referencia de claves está en https://docs.coderabbit.ai/reference/configuration
-language: es
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Configuración de CodeRabbit para Lorebook (esquema V2).
+# Objetivo: detectar bugs reales (concurrencia, fugas, seguridad, nulos) y
+# evitar ruido ya cubierto por ESLint, TypeScript estricto y el CI.
+language: "es-ES"
 
 reviews:
-  # "chill" es el valor por defecto: filtra el ruido y deja los hallazgos relevantes.
-  profile: chill
-  poem: false
+  profile: "quiet"
   high_level_summary: true
-  # Solo llegan archivos versionados, así que aquí van únicamente los que generan
-  # ruido real: el lockfile y el SQL de las migraciones (esas las reviso yo a mano).
+  sequence_diagrams: true
+  poem: false
+  in_progress_fortune: false
+
   path_filters:
+    # Lockfiles
     - "!package-lock.json"
+    - "!skills-lock.json"
+    # Código autogenerado y artefactos de compilación
+    - "!src/generated/**"
+    - "!.next/**"
+    - "!out/**"
+    - "!build/**"
+    - "!dist/**"
+    - "!coverage/**"
+    - "!test-results/**"
+    - "!playwright-report/**"
+    - "!next-env.d.ts"
+    - "!tsconfig.tsbuildinfo"
+    # Assets estáticos
+    - "!public/**"
+    - "!src/app/favicon.ico"
+    # Migraciones y SQL de un solo uso
     - "!prisma/migrations/**"
+    - "!prisma/transfer-legacy-owner.sql"
+    # Snapshots (si se añaden en el futuro)
+    - "!**/__snapshots__/**"
+
+  path_instructions:
+    - path: "**/*"
+      instructions: |
+        Contexto: Lorebook usa Next.js 16 (App Router), React 19 con React Compiler,
+        TypeScript estricto, Tailwind v4, shadcn/ui sobre Base UI, BlockNote,
+        Prisma 7 con @prisma/adapter-pg sobre PostgreSQL (Neon), Auth.js v5 y Zod.
+        No sugieras APIs de Next.js anteriores a 16 ni patrones de versiones viejas;
+        si dudas de una API, no lo reportes como bug.
+
+        Ya cubierto en local/CI: ESLint 9 (eslint-config-next core-web-vitals +
+        typescript, lint-staged con --max-warnings=0), tsc --noEmit con strict,
+        Vitest y Semgrep. NO reportes: formato, comillas, punto y coma, indentación,
+        orden de imports, nombres, variables/imports sin usar, reglas de ESLint,
+        errores simples de tipos ni estilo que el linter o el compilador ya detectan.
+        No propongas Prettier, Biome ni dependencias nuevas de tooling.
+
+        Reporta solo defectos reales, con un escenario de fallo concreto:
+        condiciones de carrera, closures obsoletos, manejo de null/undefined,
+        fugas de memoria (timers, listeners, suscripciones, observadores de Yjs),
+        fallos de seguridad, pérdida de datos, errores lógicos y casos límite.
+        No inventes reglas de negocio; si algo no está claro, contrasta con
+        AGENTS.md y README.md o expresa la duda en vez de afirmar un bug.
+
+        Invariantes clave del proyecto:
+        - Toda Server Action y consulta de usuario exige sesión con requireUserId()
+          y filtra por userId. Única excepción: /api/cron/purge-trash, que en
+          producción exige Authorization: Bearer $CRON_SECRET y responde 500 si
+          falta el secreto. El proxy solo redirige a /signin; no es la autorización real.
+        - Entry usa borrado lógico (deletedAt/deletedBatchId); solo la purga de la
+          papelera hace borrado físico. content guarda el JSON de BlockNote y
+          plainText se regenera en cada guardado; EntryVersion se guarda como máximo
+          cada 5 minutos.
+        - Jerarquía con parentId: Scene y Fragment cuelgan de una Entry. El
+          autoguardado usa debounce de 1500 ms y lee el estado reciente desde refs
+          para evitar closures obsoletos.
+        - Prisma 7: cliente desde @/generated/prisma/client (nunca @prisma/client)
+          con adapter-pg. Las pruebas usan solo .env.test; no sugieras migrate
+          reset, db push --force-reset ni aplicar migraciones.
+        - Arquitectura por feature: una feature no importa archivos internos de
+          otra; lo compartido va a src/lib o src/components. Los componentes no
+          contienen lógica de negocio; el acceso a datos va en Server Actions o
+          Server Components. Entrada externa validada con Zod; prohibido `any`;
+          estados de carga y error explícitos, sin catches vacíos.
+
+    - path: "src/app/**/actions/**"
+      instructions: |
+        Capa Server Actions. Ignora estilo y tipos que ya validan ESLint/tsc.
+        - Verifica autorización en cada acción: requireUserId() y filtro por userId
+          en toda lectura/escritura; nunca confíes en un userId del cliente.
+        - Toda entrada externa se valida con Zod antes de usarla; comprueba la
+          propiedad del recurso antes de actualizar, borrar o restaurar (IDOR).
+        - Busca carreras y pérdida de actualizaciones en creación de entradas,
+          coordinación del árbol, snapshots y preferencias; usa transacciones
+          cuando varias escrituras deban ser atómicas.
+        - Sin catches vacíos ni errores silenciados; devuelve errores accionables.
+          Llama a revalidatePath cuando la mutación afecte a vistas existentes.
+        - No dupliques lógica que ya vive en src/lib; reutiliza los helpers puros.
+
+    - path: "src/app/signin/actions.ts"
+      instructions: |
+        Server Action de autenticación. Ignora estilo/tipos cubiertos por ESLint/tsc.
+        - Valida toda entrada con Zod.
+        - Verifica que callbackUrl/redirecciones usen el helper seguro de
+          src/lib/safe-redirect.ts y no permitan redirecciones abiertas ni externas.
+        - No expongas secretos, tokens ni detalles internos en errores o logs.
+        - Revisa manejo de null/undefined y fallos del proveedor sin cerrar sesión
+          ni crear sesiones inconsistentes.
+
+    - path: "src/app/api/**/route.ts"
+      instructions: |
+        Capa de rutas API (Route Handlers). Ignora estilo/tipos de ESLint/tsc.
+        - /api/cron/purge-trash: en producción exige CRON_SECRET; si falta responde
+          500 y si el header Authorization no coincide exactamente con
+          `Bearer ${secret}` responde 401. No propongas relajar esa comprobación.
+        - /api/test-session solo puede habilitarse fuera de producción con
+          E2E_TEST_MODE=1 y limitarse a E2E_TEST_USER_IDS.
+        - /api/entries/[id]/sync y cualquier ruta de datos debe exigir sesión,
+          validar parámetros/body y comprobar propiedad de la entrada; no filtra
+          datos de otros usuarios.
+        - Revisa JSON mal formado, promesas rechazadas, carreras y fugas de
+          recursos (listeners, streams, suscripciones); no filtres secretos,
+          stack traces ni detalles internos en la respuesta.
+        - Mantén force-dynamic donde la ruta dependa de sesión, cabeceras o secretos.
+
+    - path: "src/*.ts"
+      instructions: |
+        Autenticación (auth.ts) y proxy (proxy.ts). Ignora estilo/tipos de ESLint/tsc.
+        - El proxy es solo una redirección temprana a /signin; la autorización real
+          está en Server Actions y consultas. No sugieras centralizarla en el proxy.
+        - Revisa integridad de sesión y usuario en Auth.js, callbacks, cookies
+          seguras en producción y que nunca se registren o expongan secretos.
+        - Cuidado con redirecciones abiertas mediante callbackUrl y con rutas
+          excluidas del matcher (/api, /signin, estáticas) que son intencionales.
+        - Cualquier posible bypass de autenticación o autorización es crítico.
+
+    - path: "prisma/schema.prisma"
+      instructions: |
+        Esquema de datos (Prisma 7). Ignora formato.
+        - Preserva deletedAt/deletedBatchId para borrado lógico de Entry y
+          onDelete: Cascade en EntryVersion; no propongas borrar filas a mano.
+        - Respeta la jerarquía parentId y las relaciones Entry -> Scene/Fragment,
+          con userId para propiedad. Señala índices ausentes solo si causan un
+          problema real de rendimiento o integridad.
+        - Los cambios de esquema son de alto riesgo: requieren migración; nunca
+          sugieras db push, migrate reset ni force-reset. Advierte de cambios
+          destructivos o pérdida de datos.
+        - Las URLs de base de datos viven en prisma.config.ts, no en el schema.
+        - Prisma 7 genera el cliente en src/generated; no sugieras editarlo a mano.
+
+    - path: "src/lib/**"
+      instructions: |
+        Lógica de negocio, acceso a datos y colaboración. Ignora estilo/tipos de
+        ESLint/tsc. Las funciones de src/lib deben ser puras (reciben datos,
+        devuelven datos, sin efectos secundarios), salvo adaptadores explícitos
+        como prisma.ts, trash-purge.ts, version-snapshots.ts y collaboration/sync-service.ts.
+        - Acceso a datos: importa el cliente desde @/generated/prisma/client
+          (nunca @prisma/client) con @prisma/adapter-pg; filtra consultas de
+          usuario por userId; respeta borrado lógico y la purga solo en la papelera;
+          mantén content y plainText sincronizados y el límite de snapshots de 5 min.
+        - Busca carreras, transacciones incompletas, N+1, conexiones duplicadas y
+          manejo incorrecto de null/undefined, vacíos y extremos.
+        - Colaboración (src/lib/collaboration): revisa concurrencia/orden de
+          actualizaciones Yjs, presencia, protocolo, sync-service y fallback en
+          memoria; limpieza de timers, listeners, observadores y suscripciones.
+        - No dupliques helpers existentes; no uses `any`; sin catches vacíos.
+          La lógica nueva debe ser testeable con Vitest (casos borde).
+
+    - path: "src/shared/lib/**"
+      instructions: |
+        Utilidades puras compartidas. Ignora estilo/tipos de ESLint/tsc.
+        - Deben ser funciones puras y reutilizables, sin efectos secundarios.
+        - Busca solo bugs reales en casos límite (vacío, null, extremos, unicode,
+          off-by-one); añade o exige prueba Vitest si cambia la lógica.
+        - No sugieras abstracciones complejas ni dependencias nuevas.
+
+    - path: "src/components/**"
+      instructions: |
+        Frontend React 19 + React Compiler + Base UI + BlockNote. Ignora
+        estilo/tipos que cubren ESLint/tsc y evita comentarios cosméticos o de
+        accesibilidad que no rompan funcionalidad.
+        - React Compiler está activo: no pidas useMemo/useCallback por costumbre;
+          solo si hay un problema real de corrección o rendimiento medible.
+        - Base UI (no Radix): no existe asChild; usa render={<Component />} y
+          nativeButton={false} cuando corresponda. No edites src/components/ui sin necesidad.
+        - BlockNote se carga con dynamic(..., { ssr: false }); mantén la división
+          EntryEditor wrapper/componente cliente interno.
+        - Busca fugas y cierres obsoletos: limpieza de timers, listeners,
+          suscripciones, observadores Yjs e IndexedDB/WebSocket al desmontar;
+          en setTimeout usa refs para leer el estado reciente (autosave 1500 ms).
+        - Sin acceso a base de datos ni lógica de negocio en componentes cliente;
+          estados de carga/error explícitos y sin catches vacíos. Usa cn de
+          @/lib/utils y Tailwind v4 configurado en CSS.
+
+    - path: "src/app/**/*.tsx"
+      instructions: |
+        Páginas, layouts y componentes de ruta. Ignora estilo/tipos de ESLint/tsc.
+        - En Next 16, params/searchParams son asíncronos; no marques como error
+          patrones antiguos que no aplican y no propongas APIs obsoletas.
+        - Los Server Components pueden acceder a datos; los componentes cliente
+          nunca deben importar Prisma ni consultar la base de datos.
+        - Revisa autorización antes de cargar datos de usuario, estados de carga y
+          error explícitos, y ausencia de catches vacíos.
+        - Busca cierres obsoletos, fugas de listeners/timers y problemas reales de
+          concurrencia; no reportes solo preferencias de estructura o estilo.
+
+    - path: "src/hooks/**"
+      instructions: |
+        Hooks de cliente. Ignora estilo/tipos de ESLint/tsc y evita pedir
+        useMemo/useCallback por costumbre (React Compiler está activo).
+        - Revisa limpieza de efectos: timers, listeners, suscripciones, Yjs,
+          WebSocket, IndexedDB y callbacks tras desmontaje.
+        - Busca closures obsoletos, carreras entre renders/efectos y fugas de
+          memoria; usa refs cuando el callback lea estado reciente.
+        - Sin lógica de negocio ni acceso a base de datos; sin catches vacíos.
+
+    - path: "**/*.test.*"
+      instructions: |
+        Pruebas unitarias y de integración (Vitest). Ignora estilo/tipos de ESLint/tsc.
+        - No sugieras abstracciones complejas ni DRY en pruebas; prioriza la
+          legibilidad directa de cada caso.
+        - No permitas debilitar, borrar o saltar aserciones, mocks o casos sin una
+          razón clara; todo bug corregido debe tener una prueba de regresión.
+        - Cubre casos límite: vacío, null, extremos, concurrencia, permisos y
+          errores de red/base. Evita pruebas flaky o dependientes del tiempo real.
+        - Las pruebas usan solo la base de pruebas (.env.test); señala cualquier
+          riesgo de apuntar a .env, dev o main, o de ejecutar reset/db push destructivo.
+
+    - path: "e2e/**"
+      instructions: |
+        Pruebas E2E de Playwright. Ignora estilo/tipos de ESLint/tsc.
+        - No sugieras abstracciones complejas ni DRY; prioriza legibilidad.
+        - Revisa aislamiento de datos, limpieza entre pruebas, condiciones de
+          carrera y esperas deterministas (sin sleeps arbitrarios).
+        - No debilites aserciones ni apuntes las pruebas a otra base que no sea
+          la de .env.test; no sugieras quitar las guardas de entorno.
+
+    - path: "test-support/**"
+      instructions: |
+        Soporte de pruebas y guardas de entorno. Ignora estilo/tipos de ESLint/tsc.
+        - Nunca propongas quitar o debilitar las guardas que impiden que las
+          pruebas apunten a .env, dev o main; cualquier cambio ahí es de alto riesgo.
+        - No leas, imprimas ni expongas secretos o contenido de .env/.env.test.
+        - Revisa solo bugs reales de validación, aislamiento o limpieza de datos.
+
+    - path: "vitest.setup.ts"
+      instructions: |
+        Guarda de seguridad de Vitest. Ignora estilo/tipos de ESLint/tsc.
+        - No propongas eliminar ni relajar las comprobaciones que obligan a usar
+          la base de pruebas y abortan si las URLs coinciden con .env.
+        - No expongas secretos ni sugieras cambios de entorno sin justificación.
+
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_pause_after_reviewed_commits: 2
 
 chat:
   auto_reply: true
+
+knowledge_base:
+  learnings:
+    scope: "local"
