@@ -1,0 +1,45 @@
+# CodeRabbit Learnings — Lorebook
+
+Reglas de negocio y decisiones técnicas confirmadas durante revisiones de PR
+en `DevMCalderon/lorebook-nextjs`. Este documento da contexto a CodeRabbit,
+agentes y revisores para evitar falsos positivos.
+
+## `src/components/`
+
+### `create-entry-button.tsx` y `navigation-guard.tsx`
+
+- **Creación pendiente frente a la navegación de `GuardedLink`** (PR #12):
+  una creación pendiente puede coincidir con una navegación de `GuardedLink`
+  que espera `flushGuard`. Invalidar la creación solo al desmontar el control
+  o cambiar la ruta no basta: ambas operaciones pueden reanudarse antes de que
+  cambie la ruta. La creación debe perder vigencia cuando comienza la navegación
+  de `GuardedLink`, sin descartar la ficha ya creada.
+
+## `src/lib/`
+
+### `entry-title.ts`
+
+- **Límite de títulos en puntos de código Unicode** (PR #10):
+  el límite de los títulos de entrada cuenta puntos de código Unicode, no
+  unidades UTF-16. El editor y el esquema del servidor deben usar la misma
+  medida. No se debe imponer un `maxLength` HTML de 100 al campo, porque
+  bloquearía títulos válidos con caracteres astrales.
+
+## `src/lib/collaboration/`
+
+### `client-session.ts`
+
+- **Reset y restauración de versión** (PR #10):
+  cuando un reset restaura una versión, no se debe copiar indiscriminadamente
+  el estado del documento anterior al nuevo: eso puede reintroducir cambios que
+  la restauración descartó deliberadamente. Las ediciones realizadas durante el
+  reemplazo sí deben conservarse como pendientes.
+- **`whenSynced` e IndexedDB** (PR #10):
+  con `y-indexeddb` 9.0.12, `whenSynced` no rechaza cuando falla la apertura de
+  IndexedDB. Esperar solo esa promesa puede bloquear la inicialización y la
+  sincronización posterior; la espera debe gestionar también el fallo de
+  apertura o tener un límite.
+- **Rechazo no manejado en `_db`** (PR #10):
+  incluso si se captura el rechazo de `_db` para activar el fallback en memoria,
+  la cadena interna `_db.then(...)` de la biblioteca puede producir un rechazo
+  no manejado.
