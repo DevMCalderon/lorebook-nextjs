@@ -221,6 +221,54 @@ describe("SaveQueueProvider", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
+  it("shows definitive notices while a retryable alert is active", async () => {
+    let attempts = 0;
+    const retryableSave = vi.fn(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("Offline");
+    });
+    const definitiveSave = vi.fn(async () => {
+      throw new NonRetryableSaveError("Definitive failure");
+    });
+    const getQueue = renderQueue();
+
+    act(() => {
+      getQueue().enqueueSave({ run: definitiveSave });
+    });
+    await screen.findByText("Definitive failure");
+
+    act(() => {
+      getQueue().enqueueSave({
+        run: retryableSave,
+        failureMessage: "Could not save your changes. Please try again.",
+      });
+    });
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+
+    const alerts = screen.getAllByRole("alert");
+    expect(
+      alerts.some((alert) => alert.textContent?.includes("Definitive failure")),
+    ).toBe(true);
+    expect(
+      alerts.some((alert) =>
+        alert.textContent?.includes(
+          "Could not save your changes. Please try again.",
+        ),
+      ),
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(1));
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Could not save your changes. Please try again.",
+    );
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(retryableSave).toHaveBeenCalledTimes(2);
+  });
+
   it("uses the generic message when a save throws synchronously without one", async () => {
     const throwingSave = vi.fn((): Promise<void> => {
       throw new Error("Unexpected failure");

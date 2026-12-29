@@ -217,36 +217,39 @@ export function SaveQueueProvider({ children }: { children: ReactNode }) {
   return (
     <SaveQueueContext.Provider value={contextValue}>
       {children}
-      {alertState ? (
-        <div
-          role="alert"
-          aria-busy={alertState.retrying}
-          className="fixed inset-x-4 bottom-4 z-[60] mx-auto flex max-w-md items-start gap-3 rounded-lg border border-border bg-background p-4 text-sm shadow-lg"
-        >
-          {alertState.retrying ? (
-            <LoaderCircle
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0 animate-spin"
-            />
-          ) : (
-            <AlertTriangle
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0 text-destructive"
-            />
-          )}
-          <p className="min-w-0 flex-1 break-words">{alertState.message}</p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={alertState.retrying}
-            onClick={retryFailedSave}
-          >
-            {alertState.retrying ? "Retrying..." : "Retry"}
-          </Button>
-        </div>
-      ) : notices.length > 0 ? (
+      {alertState || notices.length > 0 ? (
         <div className="fixed inset-x-4 bottom-4 z-[60] mx-auto flex max-w-md flex-col gap-2">
+          {alertState ? (
+            <div
+              role="alert"
+              aria-busy={alertState.retrying}
+              className="flex items-start gap-3 rounded-lg border border-border bg-background p-4 text-sm shadow-lg"
+            >
+              {alertState.retrying ? (
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="mt-0.5 size-4 shrink-0 animate-spin"
+                />
+              ) : (
+                <AlertTriangle
+                  aria-hidden="true"
+                  className="mt-0.5 size-4 shrink-0 text-destructive"
+                />
+              )}
+              <p className="min-w-0 flex-1 break-words">
+                {alertState.message}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={alertState.retrying}
+                onClick={retryFailedSave}
+              >
+                {alertState.retrying ? "Retrying..." : "Retry"}
+              </Button>
+            </div>
+          ) : null}
           {notices.map((notice, noticeIndex) => (
             <div
               key={`${noticeIndex}-${notice}`}
