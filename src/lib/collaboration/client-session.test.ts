@@ -185,7 +185,7 @@ type FakeIndexedDbTransaction = {
 
 type FakeIndexedDbHooks = {
   onReadWriteTransaction?: (databaseName: string) => Promise<void> | void;
-  abortOnWrite?: () => boolean;
+  abortOnWrite?: (databaseName: string) => boolean;
   onOpen?: (name: string) => Promise<void> | void;
 };
 
@@ -250,7 +250,7 @@ function installFakeIndexedDb(hooks: FakeIndexedDbHooks = {}) {
                     return getAllRequest;
                   },
                   put: (value: unknown, key: string) => {
-                    if (mode === "readwrite" && hooks.abortOnWrite?.()) {
+                    if (mode === "readwrite" && hooks.abortOnWrite?.(name)) {
                       writeAborted = true;
                       queueMicrotask(() => transaction.onabort?.());
                       return;
@@ -4707,6 +4707,115 @@ describe("persistencia IndexedDB", () => {
       expect(fake.databases.get(recoveryName)).toBeDefined();
     } finally {
       releaseRecoveryWrite();
+      client.stop();
+    }
+  });
+
+  it("mantiene pendiente la edición tardía no reintegrada si aborta la copia de recuperación", async () => {
+    const recoveryName = "lorebook-entry:entry-1:g0:recovery";
+    let abortRecoveryWrites = true;
+    const fake = installFakeIndexedDb({
+      abortOnWrite: (databaseName) =>
+        abortRecoveryWrites && databaseName === recoveryName,
+    });
+    const emptyState = encodeYjsState(new Y.Doc());
+    let resolveReset!: (response: Response) => void;
+    const resetResponse = new Promise<Response>((resolve) => {
+      resolveReset = resolve;
+    });
+    const okResponse = (version: number) =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version,
+              generation: 0,
+              update: [],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      );
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => okResponse(1))
+      .mockImplementationOnce(() => resetResponse);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: emptyState,
+      initialContent: [],
+      initialVersion: 1,
+    });
+
+    try {
+      await client.start();
+      const retryPromise = client.retry();
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      client
+        .getBundle()
+        .doc.getXmlFragment("document")
+        .insert(0, [new Y.XmlElement("paragraph")]);
+      const releasePromise = client.release();
+
+      resolveReset(
+        jsonResponse(
+          syncResponseSchema.parse({
+            documents: [
+              {
+                documentId: "entry-1",
+                version: 2,
+                generation: 0,
+                update: [encodeBase64(emptyState)],
+                reset: true,
+              },
+            ],
+            entryName: "Entry",
+          }),
+        ),
+      );
+      const releaseExpectation = expect(releasePromise).rejects.toThrow(
+        "Could not save local changes",
+      );
+      const retryExpectation = expect(retryPromise).rejects.toThrow(
+        "Could not save local changes",
+      );
+      await releaseExpectation;
+      await retryExpectation;
+
+      expect(client.getSnapshot().hasPendingChanges).toBe(true);
+      expect(client.hasPendingSyncWork()).toBe(true);
+      expect(client.getBundle().doc.getXmlFragment("document").length).toBe(0);
+      expect(
+        Array.from(
+          fake.databases.get(recoveryName)?.values() ?? [],
+        ).some((value) => value instanceof Uint8Array),
+      ).toBe(false);
+
+      abortRecoveryWrites = false;
+      await client.release();
+
+      expect(client.hasPendingSyncWork()).toBe(false);
+      expect(client.getSnapshot().status).toBe("synced");
+      expect(client.getSnapshot().hasPendingChanges).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      const recoverySnapshot = Array.from(
+        fake.databases.get(recoveryName)?.values() ?? [],
+      ).find((value): value is Uint8Array => value instanceof Uint8Array);
+      expect(recoverySnapshot).toBeDefined();
+      const recoveredDoc = createEntryYDocFromState(recoverySnapshot!);
+      try {
+        expect(recoveredDoc.getXmlFragment("document").length).toBe(1);
+        expect(recoveredDoc.getXmlFragment("document").toString()).toBe(
+          "<paragraph></paragraph>",
+        );
+      } finally {
+        recoveredDoc.destroy();
+      }
+    } finally {
+      abortRecoveryWrites = false;
       client.stop();
     }
   });

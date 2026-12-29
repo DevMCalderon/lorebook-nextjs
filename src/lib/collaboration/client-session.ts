@@ -93,6 +93,11 @@ type PersistenceCacheRecord = {
   version: number;
 };
 
+type PendingRecoverySnapshot = {
+  databaseName: string;
+  snapshot: Uint8Array;
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -261,8 +266,8 @@ async function readDurablePersistenceCacheRecord(
 async function writePersistenceDocumentSnapshot(
   databaseName: string,
   snapshot: Uint8Array,
-): Promise<void> {
-  if (typeof indexedDB === "undefined") return;
+): Promise<boolean> {
+  if (typeof indexedDB === "undefined") return false;
   let database: IDBDatabase | null = null;
   try {
     database = await new Promise<IDBDatabase | null>((resolve) => {
@@ -279,17 +284,18 @@ async function writePersistenceDocumentSnapshot(
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => resolve(null);
     });
-    if (!database) return;
+    if (!database) return false;
     const openDatabase = database;
-    await new Promise<void>((resolve) => {
+    return await new Promise<boolean>((resolve) => {
       const transaction = openDatabase.transaction("updates", "readwrite");
       transaction.objectStore("updates").put(snapshot);
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => resolve();
-      transaction.onabort = () => resolve();
+      transaction.oncomplete = () => resolve(true);
+      transaction.onerror = () => resolve(false);
+      transaction.onabort = () => resolve(false);
     });
   } catch {
-    // Si IndexedDB no está disponible, la edición ya no puede recuperarse.
+    // Si IndexedDB no está disponible, la copia no quedó confirmada.
+    return false;
   } finally {
     database?.close();
   }
@@ -757,6 +763,7 @@ export class EntryCollaborationClient {
   private persistenceStartupId = 0;
   private persistenceStartupDelayed = false;
   private replacementPersistenceName: string | null = null;
+  private pendingRecoverySnapshot: PendingRecoverySnapshot | null = null;
 
   private version: number;
   private generation: number;
@@ -945,7 +952,10 @@ export class EntryCollaborationClient {
   hasPendingSyncWork(): boolean {
     return (
       !this.disposed &&
-      (this.dirty || this.seedBlocks !== null || this.persistencePending)
+      (this.dirty ||
+        this.seedBlocks !== null ||
+        this.persistencePending ||
+        this.pendingRecoverySnapshot !== null)
     );
   }
 
@@ -1055,6 +1065,20 @@ export class EntryCollaborationClient {
       return this.waitForPendingRecovery();
     }
     return recovered;
+  }
+
+  private async persistPendingRecoverySnapshot(): Promise<boolean> {
+    const pending = this.pendingRecoverySnapshot;
+    if (!pending) return true;
+    const persisted = await withTimeout(
+      writePersistenceDocumentSnapshot(pending.databaseName, pending.snapshot),
+      false,
+      PERSISTENCE_SYNC_TIMEOUT_MS,
+    );
+    if (persisted && this.pendingRecoverySnapshot === pending) {
+      this.pendingRecoverySnapshot = null;
+    }
+    return persisted;
   }
 
   private startReplacementPersistence(persistenceName: string): void {
@@ -1418,6 +1442,29 @@ export class EntryCollaborationClient {
 
     this.clearDebounceTimer();
 
+    if (this.pendingRecoverySnapshot) {
+      const persisted = await this.persistPendingRecoverySnapshot();
+      if (this.disposed) return;
+      if (!persisted) {
+        this.setSnapshot({
+          status: "error",
+          error: "Could not save local changes",
+        });
+        throw new Error("Could not save local changes. Please try again.");
+      }
+      if (
+        !hasUnacknowledgedChanges(
+          this.doc,
+          this.ackedStateVector,
+          this.ackedDeleteSet,
+        )
+      ) {
+        this.finishSuccessfulSync(this.localRevision);
+        return;
+      }
+      this.clearDebounceTimer();
+    }
+
     const sentRevision = this.localRevision;
     const currentDoc = this.doc;
     const currentAwareness = this.awareness;
@@ -1541,6 +1588,9 @@ export class EntryCollaborationClient {
           sentStateVector,
           lateUpdates,
         );
+        if (this.pendingRecoverySnapshot) {
+          throw new Error("Could not save local changes. Please try again.");
+        }
       } else if (documentResponse.generation !== this.generation) {
         if (!updatePayload || updatePayload.length === 0) {
           throw new Error("Generation changed without a document state");
@@ -1550,6 +1600,9 @@ export class EntryCollaborationClient {
           sentStateVector,
           lateUpdates,
         );
+        if (this.pendingRecoverySnapshot) {
+          throw new Error("Could not save local changes. Please try again.");
+        }
       } else {
         if (updatePayload && updatePayload.length > 0) {
           Y.applyUpdate(
@@ -1672,16 +1725,20 @@ export class EntryCollaborationClient {
         nextAckedDeleteSet,
       );
     }
-    const recoveryPersisted = recoverySnapshot
-      ? withTimeout<void>(
+    const recoveryPersistenceName = getRecoveryPersistenceName(
+      this.entryId,
+      nextGeneration,
+    );
+    const recoveryPersistedPromise = recoverySnapshot
+      ? withTimeout<boolean>(
           writePersistenceDocumentSnapshot(
-            getRecoveryPersistenceName(this.entryId, nextGeneration),
+            recoveryPersistenceName,
             recoverySnapshot,
           ),
-          undefined,
+          false,
           PERSISTENCE_SYNC_TIMEOUT_MS,
         )
-      : Promise.resolve();
+      : Promise.resolve(true);
     // No se borra la base con clearDocument: es compartida entre pestañas y
     // deleteDatabase cerraría sus conexiones activas, dejando proveedores de
     // y-indexeddb escribiendo sobre una conexión cerrada (InvalidStateError).
@@ -1731,25 +1788,42 @@ export class EntryCollaborationClient {
       version: nextVersion,
     });
     let effectiveRecord: PersistenceCacheRecord | null;
+    let recoveryPersisted = true;
     try {
       effectiveRecord = await withTimeout<PersistenceCacheRecord | null>(
         pointerRecordPromise,
         null,
         PERSISTENCE_POINTER_TIMEOUT_MS,
       );
-      await recoveryPersisted;
+      recoveryPersisted = await recoveryPersistedPromise;
     } catch (error) {
-      await recoveryPersisted;
+      await recoveryPersistedPromise;
       await oldPersistenceDestroyed;
       oldDoc.destroy();
       if (this.disposed) return;
       throw error;
     }
+    if (recoverySnapshot !== null && !recoveryPersisted) {
+      // Sin copia confirmada, la edición tardía no puede marcarse como
+      // guardada: se conserva en memoria para que Retry repita la escritura.
+      if (this.disposed) {
+        void writePersistenceDocumentSnapshot(
+          recoveryPersistenceName,
+          recoverySnapshot,
+        );
+      } else {
+        this.pendingRecoverySnapshot = {
+          databaseName: recoveryPersistenceName,
+          snapshot: recoverySnapshot,
+        };
+      }
+    }
     if (
       !this.disposed &&
       !recoveredChanges &&
       this.localRevision === 0 &&
-      this.dirty
+      this.dirty &&
+      this.pendingRecoverySnapshot === null
     ) {
       this.dirty = false;
       this.setSnapshot({
@@ -1860,7 +1934,9 @@ export class EntryCollaborationClient {
       recoveryPersistenceName !== null && this.dirty
         ? Y.encodeStateAsUpdate(this.doc)
         : null;
+    const pendingRecovery = this.pendingRecoverySnapshot;
     this.replacementPersistenceName = null;
+    this.pendingRecoverySnapshot = null;
 
     if (typeof window !== "undefined") {
       window.removeEventListener("online", this.handleOnline);
@@ -1883,6 +1959,12 @@ export class EntryCollaborationClient {
       void writePersistenceDocumentSnapshot(
         recoveryPersistenceName,
         recoverySnapshot,
+      );
+    }
+    if (pendingRecovery) {
+      void writePersistenceDocumentSnapshot(
+        pendingRecovery.databaseName,
+        pendingRecovery.snapshot,
       );
     }
   }
