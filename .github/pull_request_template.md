@@ -12,3 +12,4 @@
 - [ ] Si toqué `prisma/schema.prisma`: avisé de la migración y de que la rama `test` necesita `npm run db:test:migrate`
 - [ ] No incluí `.env` ni `.env.test` en el PR (configurarlos en local es parte del setup)
 - [ ] `npm run lint`, `npm run typegen`, `npx tsc --noEmit` y `npm test` en local
+- [ ] Si cambié comportamiento o reglas de negocio, actualicé los documentos de `docs/` afectados (o indiqué por qué no aplica)
