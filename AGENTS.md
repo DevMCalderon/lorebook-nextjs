@@ -95,6 +95,7 @@ Reglas:
 - Si un archivo supera ~250 líneas, revisa si tiene más de una responsabilidad y divídelo por responsabilidad.
 - Todo texto de interfaz y todo nombre de ruta va en **inglés** (`/entries/new`, `/entries/[id]/history`).
 - Las pruebas van junto al archivo que prueban: `<archivo>.test.ts` (unitarias) y `<archivo>.integration.test.ts` (integración). Las E2E van en `e2e/`.
+- `docs/` guarda contexto del proyecto (por ejemplo, `docs/coderabbit-learnings.md`). Lee su contenido antes de proponer cambios o revisar reglas de negocio.
 
 ## Separación de responsabilidades
 

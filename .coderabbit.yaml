@@ -56,7 +56,7 @@ reviews:
         fugas de memoria (timers, listeners, suscripciones, observadores de Yjs),
         fallos de seguridad, pérdida de datos, errores lógicos y casos límite.
         No inventes reglas de negocio; si algo no está claro, contrasta con
-        AGENTS.md y README.md o expresa la duda en vez de afirmar un bug.
+        AGENTS.md, README.md y docs/*.md o expresa la duda en vez de afirmar un bug.
 
         Invariantes clave del proyecto:
         - Toda Server Action y consulta de usuario exige sesión con requireUserId()
@@ -255,5 +255,9 @@ chat:
   auto_reply: true
 
 knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "docs/**/*.md"
   learnings:
     scope: "local"
