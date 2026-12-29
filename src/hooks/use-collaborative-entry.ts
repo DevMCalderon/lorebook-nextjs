@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import type { Block } from "@blocknote/core";
 import type { Awareness } from "y-protocols/awareness";
 import type * as Y from "yjs";
+import { useSaveQueue } from "@/components/save-queue-provider";
 import {
   EntryCollaborationClient,
   type CollaborationSnapshot,
@@ -74,8 +75,11 @@ export function useCollaborativeEntry({
   accountName,
   pollIntervalMs,
 }: Options) {
+  const { enqueueSave, registerPendingSave } = useSaveQueue();
   const [replacementBundle, setReplacementBundle] =
     useState<DocumentBundle | null>(null);
+  const releaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unregisterPendingRef = useRef<(() => void) | null>(null);
 
   const [client] = useState(() => {
     const identity = createPresenceIdentity({
@@ -110,16 +114,38 @@ export function useCollaborativeEntry({
   const snapshotRef = useRef<CollaborationSnapshot | null>(snapshot);
 
   useEffect(() => {
+    if (releaseTimerRef.current) {
+      clearTimeout(releaseTimerRef.current);
+    }
     const unsubscribe = client.subscribe((nextSnapshot) => {
       snapshotRef.current = nextSnapshot;
       setSnapshot(nextSnapshot);
     });
+    // El cleanup de Strict Mode cancela el traspaso; renovamos el registro para
+    // no acumular predicados duplicados del mismo cliente.
+    unregisterPendingRef.current?.();
+    const unregisterPending = registerPendingSave(() =>
+      client.hasPendingSyncWork(),
+    );
+    unregisterPendingRef.current = unregisterPending;
     void client.start();
     return () => {
       unsubscribe();
-      client.stop();
+      // El cleanup no puede esperar y Strict Mode desmonta y remonta seguido:
+      // dejamos una vuelta para cancelar si la sesión vuelve a montarse. El
+      // aviso de cierre sigue registrado hasta transferir la tarea a la cola.
+      releaseTimerRef.current = setTimeout(() => {
+        if (client.hasPendingSyncWork()) {
+          client.detach();
+          enqueueSave({ run: () => client.release() });
+        } else {
+          client.stop();
+        }
+        unregisterPendingRef.current = null;
+        unregisterPending();
+      }, 0);
     };
-  }, [client]);
+  }, [client, enqueueSave, registerPendingSave]);
 
   const identity = client.getIdentity();
   const bundle: DocumentBundle = replacementBundle ?? client.getBundle();

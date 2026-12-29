@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { isRetryableSaveError } from "@/lib/save-errors";
 import {
   beginNextSaveTask,
   completeActiveSaveTask,
@@ -61,6 +62,7 @@ export function SaveQueueProvider({ children }: { children: ReactNode }) {
   const [alertState, setAlertState] = useState<SaveQueueAlertState | null>(
     null,
   );
+  const [notices, setNotices] = useState<string[]>([]);
 
   const publishQueueState = useCallback(
     (state: SaveQueueState, options: { keepAlert?: boolean } = {}) => {
@@ -92,12 +94,26 @@ export function SaveQueueProvider({ children }: { children: ReactNode }) {
       void (async () => {
         try {
           await task.run();
-        } catch {
-          // El fallo no se silencia: pausa la cola y alimenta el aviso global.
+        } catch (error) {
           if (!mountedRef.current) return;
-          publishQueueState(
-            failActiveSaveTask(queueRef.current, task.id),
-          );
+          if (!isRetryableSaveError(error)) {
+            // Un rechazo definitivo no bloquea las tareas siguientes, pero se
+            // avisa en lugar de presentarlo como guardado. Cada aviso dura
+            // hasta que el usuario lo descarta.
+            setNotices((current) => [
+              ...current,
+              error instanceof Error && error.message.trim().length > 0
+                ? error.message
+                : DEFAULT_FAILURE_MESSAGE,
+            ]);
+            publishQueueState(
+              completeActiveSaveTask(queueRef.current, task.id),
+            );
+            pumpRef.current();
+            return;
+          }
+          // El fallo no se silencia: pausa la cola y alimenta el aviso global.
+          publishQueueState(failActiveSaveTask(queueRef.current, task.id));
           return;
         }
 
@@ -201,33 +217,64 @@ export function SaveQueueProvider({ children }: { children: ReactNode }) {
   return (
     <SaveQueueContext.Provider value={contextValue}>
       {children}
-      {alertState ? (
-        <div
-          role="alert"
-          aria-busy={alertState.retrying}
-          className="fixed inset-x-4 bottom-4 z-[60] mx-auto flex max-w-md items-start gap-3 rounded-lg border border-border bg-background p-4 text-sm shadow-lg"
-        >
-          {alertState.retrying ? (
-            <LoaderCircle
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0 animate-spin"
-            />
-          ) : (
-            <AlertTriangle
-              aria-hidden="true"
-              className="mt-0.5 size-4 shrink-0 text-destructive"
-            />
-          )}
-          <p className="min-w-0 flex-1 break-words">{alertState.message}</p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={alertState.retrying}
-            onClick={retryFailedSave}
-          >
-            {alertState.retrying ? "Retrying..." : "Retry"}
-          </Button>
+      {alertState || notices.length > 0 ? (
+        <div className="fixed inset-x-4 bottom-4 z-[60] mx-auto flex max-w-md flex-col gap-2">
+          {alertState ? (
+            <div
+              role="alert"
+              aria-busy={alertState.retrying}
+              className="flex items-start gap-3 rounded-lg border border-border bg-background p-4 text-sm shadow-lg"
+            >
+              {alertState.retrying ? (
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="mt-0.5 size-4 shrink-0 animate-spin"
+                />
+              ) : (
+                <AlertTriangle
+                  aria-hidden="true"
+                  className="mt-0.5 size-4 shrink-0 text-destructive"
+                />
+              )}
+              <p className="min-w-0 flex-1 break-words">
+                {alertState.message}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={alertState.retrying}
+                onClick={retryFailedSave}
+              >
+                {alertState.retrying ? "Retrying..." : "Retry"}
+              </Button>
+            </div>
+          ) : null}
+          {notices.map((notice, noticeIndex) => (
+            <div
+              key={`${noticeIndex}-${notice}`}
+              role="alert"
+              className="flex items-start gap-3 rounded-lg border border-border bg-background p-4 text-sm shadow-lg"
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-destructive"
+              />
+              <p className="min-w-0 flex-1 break-words">{notice}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setNotices((current) =>
+                    current.filter((_, index) => index !== noticeIndex),
+                  )
+                }
+              >
+                Dismiss
+              </Button>
+            </div>
+          ))}
         </div>
       ) : null}
     </SaveQueueContext.Provider>
