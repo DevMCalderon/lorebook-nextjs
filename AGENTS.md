@@ -11,7 +11,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 # AGENTS.md
 
 Instrucciones para agentes de IA que trabajan en **Lorebook**.
-Lee este archivo completo antes de escribir código.
+Lee este archivo completo antes de escribir código y, según la tarea, los
+documentos de `docs/` que indique la sección "Documentación modular".
 
 ## Proyecto
 
@@ -49,94 +50,47 @@ Los comandos `db:test:*` cargan `.env.test` con la misma guarda que las pruebas:
 
 Antes de dar una tarea por terminada, ejecuta `npm run lint`, `npx tsc --noEmit` y `npm run test`. Si algo falla, corrígelo; no lo ignores ni desactives la regla. Ejecuta `npm run test:e2e` solo cuando la tarea toque un flujo cubierto, porque es más lento.
 
-## Estructura de carpetas
+## Documentación modular
 
-Organizamos por **feature** (colocation): el código vive cerca de la ruta que lo usa.
+El detalle de dominio vive en `docs/`. Lee solo lo relevante para tu tarea; el
+índice completo está en `docs/README.md`.
 
-```
-src/
-  app/
-    layout.tsx              # RootLayout con el <main> común
-    entries/                # Feature de entradas
-      actions/              # Server Actions (entradas y versiones)
-      new/
-      [id]/                 # Detalle, historial y escenas
-      scenes/actions/       # Acciones de escenas y fragmentos
-      scenes/components/    # UI de escenas
-    trash/                  # Papelera (página y acciones)
-    signin/                 # Inicio de sesión
-    api/auth/[...nextauth]/ # Handler de Auth.js
-    api/cron/purge-trash/   # Cron de Vercel: purga la papelera vencida
-    api/test-session/       # Sesión para pruebas E2E
-  components/
-    ui/                     # shadcn (no editar a mano sin necesidad)
-    blocknote/              # Hooks y vista de BlockNote
-    ...                     # UI reutilizable (navbar, editores, árbol, etc.)
-  hooks/                    # Hooks reutilizables (autosave, debounce)
-  lib/                      # Lógica pura y acceso a datos (búsqueda, árbol, papelera)
-  shared/lib/               # Utilidades compartidas (conteo de palabras)
-  auth.ts                   # Configuración de Auth.js
-  proxy.ts                  # Redirección temprana a /signin (la autorización real va en Server Actions)
-  generated/prisma/         # Cliente generado por Prisma (NO editar, NO commitear a mano)
-prisma/schema.prisma
-prisma/migrations/
-prisma.config.ts            # URLs de la base de datos
-scripts/                    # Scripts de migraciones de la rama test
-e2e/                        # Pruebas E2E de Playwright (*.spec.ts)
-test-support/               # Carga de .env.test y guardas de seguridad
-vitest.config.mts · vitest.integration.config.mts · vitest.setup.ts
-playwright.config.ts · vercel.json
-```
+| Si vas a... | Lee primero |
+| --- | --- |
+| Tocar estructura, componentes, Next.js, React, Base UI, BlockNote o estilos | `docs/architecture.md` |
+| Tocar Prisma, esquema, consultas, datos, entornos o migraciones | `docs/database.md` |
+| Tocar auth, sesión, proxy, cron, APIs o secretos | `docs/auth-security.md` |
+| Tocar editor, autosave, versiones, colaboración Yjs o presencia | `docs/collaboration-editor.md` |
+| Escribir o cambiar pruebas | `docs/testing.md` |
+| Revisar reglas confirmadas de CodeRabbit | `docs/coderabbit-learnings.md` |
 
-Reglas:
+Al terminar una funcionalidad nueva o cambiar una regla de negocio, actualiza
+el documento temático correspondiente en `docs/` y, si aplica, registra la
+lección en `docs/coderabbit-learnings.md`. Si el cambio no requiere actualizar
+documentación, indícalo en el PR.
 
-- Una feature no importa archivos internos de otra feature. Si dos features comparten algo, súbelo a `src/lib/` o `src/components/`.
-- Si una carpeta supera ~8 archivos, pregunta si conviene dividirla.
-- Si un archivo supera ~250 líneas, revisa si tiene más de una responsabilidad y divídelo por responsabilidad.
-- Todo texto de interfaz y todo nombre de ruta va en **inglés** (`/entries/new`, `/entries/[id]/history`).
-- Las pruebas van junto al archivo que prueban: `<archivo>.test.ts` (unitarias) y `<archivo>.integration.test.ts` (integración). Las E2E van en `e2e/`.
-- `docs/` guarda contexto del proyecto (por ejemplo, `docs/coderabbit-learnings.md`). Lee su contenido antes de proponer cambios o revisar reglas de negocio.
+## Reglas no negociables
 
-## Separación de responsabilidades
-
-- **Componentes:** muestran datos y capturan eventos. No contienen reglas de negocio ni consultas a la base de datos.
-- **Carga y error:** en el código que toques, todo estado de carga y de error es explícito (skeleton/spinner y mensaje accionable). Nunca pantalla en blanco ni error silenciado.
-- **Lógica:** va en funciones puras (reciben datos, devuelven datos, sin efectos secundarios), por ejemplo en `src/lib/`.
-- **Base de datos:** solo se accede desde Server Actions o Server Components, nunca desde componentes cliente.
-- **Autorización:** toda Server Action y consulta de usuario usa `requireUserId()` y filtra por `userId`; el proxy solo redirige a `/signin`.
-- **Datos externos:** toda entrada externa (formularios, params de Server Actions, búsqueda, env) se valida con Zod antes de usarse.
-- Cada función exportada debe tener input y output claros y tipados. No uses `any`: tipa todo explícitamente. Si crees necesitarlo, detente y pregúntame; usa `unknown` + validación/narrowing.
-
-## Base de datos y entornos
-
-Neon tiene tres ramas: `main` (producción, la usa Vercel), `dev` (desarrollo, `.env`) y `test` (pruebas, `.env.test`).
-
-Reglas:
-
-- Los tests usan siempre la base de pruebas (`.env.test`, rama `test`). Nunca apuntes tests a otra base.
-- Nunca ejecutes `prisma migrate reset`, `prisma db push --force-reset` ni comandos que borren datos sin pedirme confirmación.
-- No leas, modifiques ni imprimas el contenido de `.env` ni `.env.test`.
-- No modifiques `vitest.setup.ts` ni `test-support/loadTestEnvironment.ts`: contienen las guardas que impiden que las pruebas toquen otra base.
-
-## Reglas técnicas específicas de este proyecto
-
-- **Prisma 7:** importa el cliente desde `@/generated/prisma/client`, **no** desde `@prisma/client`; el generador `prisma-client` requiere `output`.
-- **Prisma 7:** `url` y `directUrl` viven en `prisma.config.ts`, no en `schema.prisma`; Neon usa `DATABASE_URL` (pooled) y `DATABASE_URL_UNPOOLED` (directa para migraciones), y Prisma prioriza la directa.
-- **Base UI (no Radix):** `asChild` no existe; usa `render={<Component />}` y, si el elemento no es un botón, `nativeButton={false}`.
-- **BlockNote:** se carga con `dynamic(..., { ssr: false })`; mantén `EntryEditor` dividido en un wrapper de import dinámico y un componente cliente interno.
-- **Autosave:** debounce de 1500 ms; si un callback de `setTimeout` lee estado, guarda el valor reciente en un `useRef` para evitar closures obsoletos.
-- **Modelo de datos:** `Entry` guarda `content` como `Json` y `plainText`, que se **regenera en cada guardado**; el snapshot en `EntryVersion` se guarda como máximo cada 5 minutos (`onDelete: Cascade`).
-- **Modelo de datos:** borrado lógico con `deletedAt`/`deletedBatchId`; no borres filas a mano, la purga la hace `/api/cron/purge-trash`.
-- **Modelo de datos:** `Entry` tiene jerarquía (`parentId`); `Scene` y `Fragment` cuelgan de la entrada.
-- **Estilos:** usa `cn` de `@/lib/utils`, no el paquete npm `cn`. Tailwind v4 configura en CSS; no busques `tailwind.config.js`.
-
-## Estilo de código
-
-- Nombres de variables y funciones descriptivos, sin abreviaciones (`entryPlainText`, no `ept`).
-- En `page.tsx` y `layout.tsx` usa **declaraciones de función con nombre**, no funciones flecha.
-- Comenta solo el **porqué**, nunca para repetir lo que el código ya dice. Además en archivos nuevos o con cambios sustanciales, al inicio añade 1–3 líneas sobre la responsabilidad del archivo; no en triviales, configuración, generados ni archivos que no tocaste.
-- No renombres variables, funciones, rutas ni textos existentes sin necesidad; si hace falta, avísame y explica por qué.
-- No agregues dependencias nuevas sin preguntarme antes.
+- **Autorización:** toda Server Action y consulta de usuario usa
+  `requireUserId()` y filtra por `userId`; el proxy solo redirige a `/signin`.
+  La única excepción es `/api/cron/purge-trash` con `CRON_SECRET`. Detalles en
+  `docs/auth-security.md`.
+- **Datos:** importa el cliente Prisma desde `@/generated/prisma/client`
+  (nunca `@prisma/client`). `Entry` usa borrado lógico
+  (`deletedAt`/`deletedBatchId`) y solo la purga hace borrado físico; `content`
+  y `plainText` se mantienen sincronizados; los snapshots se guardan como máximo
+  cada 5 minutos. Detalles en `docs/database.md`.
+- **Pruebas:** usan siempre `.env.test` (rama `test`). Nunca apuntes a otra base,
+  ejecutes `migrate reset`/`db push --force-reset` ni modifiques
+  `vitest.setup.ts` o `test-support/loadTestEnvironment.ts`. No leas ni imprimas
+  `.env` ni `.env.test`. Detalles en `docs/testing.md`.
+- **Arquitectura:** una feature no importa archivos internos de otra; los
+  componentes cliente no consultan la base de datos; entrada externa validada
+  con Zod; nada de `any`; estados de carga/error explícitos y sin catches
+  vacíos. Detalles en `docs/architecture.md`.
+- **Base de datos y build:** si cambias `schema.prisma`, no apliques migraciones
+  tú mismo; avisa del cambio y recuerda que la rama `test` necesita esa
+  migración. Nunca ejecutes `npm run build` en local.
 
 ## Forma de trabajar
 
@@ -158,7 +112,7 @@ Si dudas entre amarillo y rojo, trátalo como rojo. No me pidas aprobar cada arc
 
 Nunca rellenes huecos con suposiciones. Si algo es ambiguo, falta contexto o hay más de una forma razonable, **pregunta antes de avanzar**.
 
-- Busca primero en el código, `node_modules` o este archivo. No asumas APIs de Next 16, React 19 o Prisma 7; consulta la documentación instalada.
+- Busca primero en el código, `node_modules` o `docs/`. No asumas APIs de Next 16, React 19 o Prisma 7; consulta la documentación instalada.
 - Haz máximo 3–5 preguntas por ronda; usa preguntas interactivas si están disponibles.
  Cada decisión real trae **2–4 opciones** con qué ganas y qué pierdes, y una recomendación con su porqué. Deja espacio para que yo proponga otra opción.
 - Si la tarea es pequeña y clara, avanza. Si digo "decide tú", lista tus suposiciones al inicio.
@@ -218,6 +172,13 @@ Antes de entregar, revisa `git diff` archivo por archivo:
 - Cambios fuera del alcance; si los hay, revierte y avísame.
 
 Que compile o pasen las pruebas existentes **no** significa que sea correcto.
+
+### 7. Actualiza la documentación de contexto
+
+Al terminar una funcionalidad nueva o cambiar una regla de negocio, actualiza
+el documento temático de `docs/` que corresponda (ver `docs/README.md`) y, si
+aplica, `docs/coderabbit-learnings.md`. Si el cambio no requiere actualizar
+documentación, indícalo en el PR.
 
 ## Ritual de revisión
 
