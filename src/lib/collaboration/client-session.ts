@@ -113,6 +113,15 @@ function getResetPersistenceName(
   return `${getPersistenceName(entryId, generation)}:c${resetVersion}`;
 }
 
+// Nombre aparte de la caché activa para no mezclar ediciones tardías del
+// documento anterior con el documento canónico del reset.
+function getRecoveryPersistenceName(
+  entryId: string,
+  generation: number,
+): string {
+  return `${getPersistenceName(entryId, generation)}:recovery`;
+}
+
 function getPersistenceCacheStorageKey(entryId: string): string {
   return `${PERSISTENCE_CACHE_STORAGE_PREFIX}:${entryId}`;
 }
@@ -429,13 +438,19 @@ async function findLatestResetPersistenceVersion(
 async function readRecoverablePersistenceDocs(
   entryId: string,
   generation: number,
-  activeResetVersion: number,
+  activeResetVersion: number | null,
 ): Promise<Y.Doc[]> {
   const legacyName = getPersistenceName(entryId, generation);
   const resetPrefix = `${legacyName}:c`;
+  const recoveryName = getRecoveryPersistenceName(entryId, generation);
   const databaseNames = await listPersistenceDatabaseNames();
   const candidates: Array<{ name: string; order: number }> = [];
   for (const databaseName of databaseNames) {
+    if (databaseName === recoveryName) {
+      candidates.push({ name: databaseName, order: Number.MAX_SAFE_INTEGER });
+      continue;
+    }
+    if (activeResetVersion === null) continue;
     if (databaseName === legacyName) {
       candidates.push({ name: databaseName, order: -1 });
       continue;
@@ -642,6 +657,23 @@ function filterLegacyPersistenceDoc(target: Y.Doc, legacy: Y.Doc): boolean {
   if (!hasIncludedStructs) return false;
   Y.applyUpdate(target, Y.encodeStateAsUpdate(legacy));
   return true;
+}
+
+function hasUnacknowledgedChanges(
+  doc: Y.Doc,
+  ackedStateVector: Uint8Array | null,
+  ackedDeleteSet: ReturnType<typeof Y.createDeleteSetFromStructStore>,
+): boolean {
+  const pendingUpdate = encodeYjsDiff(
+    doc,
+    ackedStateVector ?? createEmptyStateVector(),
+  );
+  const decodedPending = Y.decodeUpdate(pendingUpdate);
+  const currentDeleteSet = Y.createDeleteSetFromStructStore(doc.store);
+  return (
+    decodedPending.structs.length > 0 ||
+    !Y.equalDeleteSets(ackedDeleteSet, currentDeleteSet)
+  );
 }
 
 async function readPersistenceCacheRecord(
@@ -1137,25 +1169,23 @@ export class EntryCollaborationClient {
       persistenceName,
       `${legacyName}:c`,
     );
-    if (resetVersion !== null) {
-      const recoverableDocs = await readRecoverablePersistenceDocs(
-        this.entryId,
-        initialGeneration,
-        resetVersion,
-      );
-      try {
-        if (!this.isCurrentDocument(initialDoc, initialGeneration)) return;
-        for (const legacyDoc of recoverableDocs) {
-          try {
-            filterLegacyPersistenceDoc(this.doc, legacyDoc);
-          } catch {
-            // Una caché histórica dañada no debe impedir abrir la caché actual.
-          }
+    const recoverableDocs = await readRecoverablePersistenceDocs(
+      this.entryId,
+      initialGeneration,
+      resetVersion,
+    );
+    try {
+      if (!this.isCurrentDocument(initialDoc, initialGeneration)) return;
+      for (const legacyDoc of recoverableDocs) {
+        try {
+          filterLegacyPersistenceDoc(this.doc, legacyDoc);
+        } catch {
+          // Una caché histórica dañada no debe impedir abrir la caché actual.
         }
-      } finally {
-        for (const legacyDoc of recoverableDocs) {
-          legacyDoc.destroy();
-        }
+      }
+    } finally {
+      for (const legacyDoc of recoverableDocs) {
+        legacyDoc.destroy();
       }
     }
     if (!this.isCurrentDocument(initialDoc, initialGeneration)) return;
@@ -1230,17 +1260,12 @@ export class EntryCollaborationClient {
         // y-indexeddb aplica las ediciones recuperadas con el proveedor como
         // origen, que handleDocUpdate ignora; si superan el estado confirmado
         // hay que marcarlas como pendientes para que flush y la UI las vean.
-        const pendingUpdate = encodeYjsDiff(
-          this.doc,
-          this.ackedStateVector ?? createEmptyStateVector(),
-        );
-        const decodedPending = Y.decodeUpdate(pendingUpdate);
-        const recoveredDeleteSet = Y.createDeleteSetFromStructStore(
-          this.doc.store,
-        );
         if (
-          decodedPending.structs.length > 0 ||
-          !Y.equalDeleteSets(this.ackedDeleteSet, recoveredDeleteSet)
+          hasUnacknowledgedChanges(
+            this.doc,
+            this.ackedStateVector,
+            this.ackedDeleteSet,
+          )
         ) {
           this.markLocalChange();
         }
@@ -1396,6 +1421,7 @@ export class EntryCollaborationClient {
     const sentRevision = this.localRevision;
     const currentDoc = this.doc;
     const currentAwareness = this.awareness;
+    const sentStateVector = encodeYjsStateVector(currentDoc);
     if (this.dirty) {
       this.setSnapshot({ status: "saving", error: null });
     } else if (this.snapshot.status === "pending") {
@@ -1412,6 +1438,19 @@ export class EntryCollaborationClient {
         reject(new Error("Sync request timed out"));
       }, SYNC_REQUEST_TIMEOUT_MS);
     });
+    // Solo los cambios emitidos mientras la petición está en vuelo deben
+    // sobrevivir a un reset; el estado anterior ya lo descartó el servidor.
+    const lateUpdates: Uint8Array[] = [];
+    const recordLateUpdate = (update: Uint8Array, origin: unknown) => {
+      if (
+        origin === REMOTE_ORIGIN ||
+        (this.persistence !== null && origin === this.persistence)
+      ) {
+        return;
+      }
+      lateUpdates.push(update);
+    };
+    currentDoc.on("update", recordLateUpdate);
     try {
       const request = this.buildRequest();
       const result = await Promise.race([
@@ -1464,6 +1503,7 @@ export class EntryCollaborationClient {
       throw error;
     } finally {
       if (requestTimeout) clearTimeout(requestTimeout);
+      currentDoc.off("update", recordLateUpdate);
     }
 
     if (this.disposed || this.stopped) return;
@@ -1496,12 +1536,20 @@ export class EntryCollaborationClient {
         if (!updatePayload || updatePayload.length === 0) {
           throw new Error("Reset response is missing the full document state");
         }
-        await this.replaceDocument(documentResponse);
+        await this.replaceDocument(
+          documentResponse,
+          sentStateVector,
+          lateUpdates,
+        );
       } else if (documentResponse.generation !== this.generation) {
         if (!updatePayload || updatePayload.length === 0) {
           throw new Error("Generation changed without a document state");
         }
-        await this.replaceDocument({ ...documentResponse, reset: true });
+        await this.replaceDocument(
+          { ...documentResponse, reset: true },
+          sentStateVector,
+          lateUpdates,
+        );
       } else {
         if (updatePayload && updatePayload.length > 0) {
           Y.applyUpdate(
@@ -1552,6 +1600,8 @@ export class EntryCollaborationClient {
 
   private async replaceDocument(
     documentResponse: DocumentResponse,
+    sentStateVector: Uint8Array,
+    lateUpdates: Uint8Array[],
   ): Promise<void> {
     if (!documentResponse.update || documentResponse.update.length === 0) {
       throw new Error("Reset response is missing the full document state");
@@ -1575,6 +1625,63 @@ export class EntryCollaborationClient {
       { generation: nextGeneration, version: nextVersion },
       readLocalPersistenceCacheRecord(this.entryId),
     );
+    const nextAckedStateVector = encodeYjsStateVector(newDoc);
+    const nextAckedDeleteSet = Y.createDeleteSetFromStructStore(newDoc.store);
+    const hasLateLocalEdits = lateUpdates.length > 0;
+    let recoverySnapshot: Uint8Array | null = null;
+    let recoveredChanges = false;
+    if (hasLateLocalEdits) {
+      // Se parte del documento canónico y solo se aplican los cambios hechos
+      // durante la petición, para no resucitar ediciones que el reset descartó.
+      const recoveryDoc = createEntryYDocFromState(stateBytes);
+      try {
+        // Los relojes previos al envío se rellenan con GC para que las
+        // ediciones tardías del mismo cliente sigan siendo contiguas.
+        const recoveryState = Y.decodeStateVector(
+          encodeYjsStateVector(recoveryDoc),
+        );
+        for (const [client, sentClock] of Y.decodeStateVector(sentStateVector)) {
+          const currentClock = recoveryState.get(client) ?? 0;
+          if (sentClock <= currentClock) continue;
+          const placeholder = new Y.GC(
+            new Y.ID(client, currentClock),
+            sentClock - currentClock,
+          );
+          const clientStructs = recoveryDoc.store.clients.get(client);
+          if (clientStructs) {
+            clientStructs.push(placeholder);
+          } else {
+            recoveryDoc.store.clients.set(client, [placeholder]);
+          }
+        }
+        for (const lateUpdate of lateUpdates) {
+          Y.applyUpdate(recoveryDoc, lateUpdate, REMOTE_ORIGIN);
+        }
+        recoverySnapshot = Y.encodeStateAsUpdate(recoveryDoc);
+        try {
+          filterLegacyPersistenceDoc(newDoc, recoveryDoc);
+        } catch {
+          // La copia durable sigue disponible aunque falle el filtrado.
+        }
+      } finally {
+        recoveryDoc.destroy();
+      }
+      recoveredChanges = hasUnacknowledgedChanges(
+        newDoc,
+        nextAckedStateVector,
+        nextAckedDeleteSet,
+      );
+    }
+    const recoveryPersisted = recoverySnapshot
+      ? withTimeout<void>(
+          writePersistenceDocumentSnapshot(
+            getRecoveryPersistenceName(this.entryId, nextGeneration),
+            recoverySnapshot,
+          ),
+          undefined,
+          PERSISTENCE_SYNC_TIMEOUT_MS,
+        )
+      : Promise.resolve();
     // No se borra la base con clearDocument: es compartida entre pestañas y
     // deleteDatabase cerraría sus conexiones activas, dejando proveedores de
     // y-indexeddb escribiendo sobre una conexión cerrada (InvalidStateError).
@@ -1595,20 +1702,22 @@ export class EntryCollaborationClient {
     this.doc = newDoc;
     this.awareness = this.createAwareness(newDoc);
     this.seedBlocks = null;
-    this.dirty = false;
+    // La sesión sigue pendiente mientras se conserva la copia de recuperación
+    // o hasta que se sincronicen las ediciones tardías ya integradas.
+    this.dirty = recoveredChanges || recoverySnapshot !== null;
     this.localRevision = 0;
     this.instanceId += 1;
-    this.ackedStateVector = encodeYjsStateVector(newDoc);
-    this.ackedDeleteSet = Y.createDeleteSetFromStructStore(newDoc.store);
+    this.ackedStateVector = nextAckedStateVector;
+    this.ackedDeleteSet = nextAckedDeleteSet;
     this.storeAckedStateVector(this.ackedStateVector);
     this.doc.on("update", this.handleDocUpdate);
     this.setSnapshot({
-      status: "synced",
+      status: this.dirty ? "pending" : "synced",
       error: null,
       version: this.version,
       generation: this.generation,
       peers: [],
-      hasPendingChanges: false,
+      hasPendingChanges: this.dirty,
       initialSyncComplete: true,
     });
     this.onDocumentReplaced?.(this.getBundle());
@@ -1628,11 +1737,28 @@ export class EntryCollaborationClient {
         null,
         PERSISTENCE_POINTER_TIMEOUT_MS,
       );
+      await recoveryPersisted;
     } catch (error) {
+      await recoveryPersisted;
       await oldPersistenceDestroyed;
       oldDoc.destroy();
       if (this.disposed) return;
       throw error;
+    }
+    if (
+      !this.disposed &&
+      !recoveredChanges &&
+      this.localRevision === 0 &&
+      this.dirty
+    ) {
+      this.dirty = false;
+      this.setSnapshot({
+        status: "synced",
+        error: null,
+        version: this.version,
+        generation: this.generation,
+        hasPendingChanges: false,
+      });
     }
     await oldPersistenceDestroyed;
     oldDoc.destroy();
