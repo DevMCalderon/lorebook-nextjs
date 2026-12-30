@@ -28,6 +28,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # Chequeo estructural de docs sin dependencias: falla rápido.
+      - run: npm run docs:check
       - run: npm ci
       - run: npm run lint
       # Next 16 declara LayoutProps/PageProps en .next/types, que no se versiona:
