@@ -6,17 +6,8 @@ implica al editor.
 
 ## Stack
 
-- Next.js 16 (App Router), React 19, TypeScript estricto.
-- React Compiler activado (`babel-plugin-react-compiler`): no agregues
-  `useMemo`/`useCallback` por costumbre.
-- Tailwind CSS v4, shadcn/ui con **Base UI** (no Radix), `lucide-react` para
-  íconos.
-- BlockNote (`@blocknote/core`, `/react`, `/mantine`) como editor de bloques.
-- PostgreSQL en Neon con Prisma 7 y `@prisma/adapter-pg`.
-- Auth.js (NextAuth v5) con Google y `@auth/prisma-adapter`.
-- Zod para validar datos.
-- Vitest + Testing Library/jsdom y Playwright para pruebas.
-- Despliegue en Vercel, con cron para purgar la papelera.
+El resumen del stack está en `AGENTS.md`; `package.json` declara los rangos de
+versiones y `package-lock.json` fija las versiones instaladas.
 
 Antes de asumir una API de Next.js 16, consulta la guía instalada en
 `node_modules/next/dist/docs/`; esta versión tiene cambios respecto a versiones
@@ -31,16 +22,18 @@ usa.
 src/
   app/
     layout.tsx               # RootLayout con el <main> común
+    page.tsx
     entries/                 # Feature de entradas
-      actions/               # Server Actions (entradas y versiones)
-      new/
+      actions/               # Server Actions (entradas, versiones, preferencias)
       [id]/                  # Detalle, historial y escenas
+        scenes/[sceneId]/
       scenes/actions/        # Acciones de escenas y fragmentos
       scenes/components/     # UI de escenas
     trash/                   # Papelera (página y acciones)
     signin/                  # Inicio de sesión
     api/auth/[...nextauth]/  # Handler de Auth.js
     api/cron/purge-trash/    # Cron de Vercel: purga la papelera vencida
+    api/entries/[id]/sync/   # Sincronización Yjs de documentos
     api/test-session/        # Sesión para pruebas E2E
   components/
     ui/                      # shadcn (no editar a mano sin necesidad)
@@ -48,6 +41,7 @@ src/
     ...                      # UI reutilizable (navbar, editores, árbol, etc.)
   hooks/                     # Hooks reutilizables (autosave, debounce)
   lib/                       # Lógica pura y acceso a datos (búsqueda, árbol, papelera)
+    collaboration/           # Yjs, presencia y sincronización
   shared/lib/                # Utilidades compartidas (conteo de palabras)
   auth.ts                    # Configuración de Auth.js
   proxy.ts                   # Redirección temprana a /signin (la autorización real va en Server Actions)
@@ -55,7 +49,7 @@ src/
 docs/                        # Contexto modular para agentes y revisores
 prisma/                      # schema.prisma, migraciones y scripts SQL
 prisma.config.ts             # URLs de la base de datos
-scripts/                     # Scripts de migraciones de la rama test
+scripts/                     # Chequeo de docs y migraciones de la rama test
 e2e/                         # Pruebas E2E de Playwright (*.spec.ts)
 test-support/                # Carga de .env.test y guardas de seguridad
 ```
@@ -114,4 +108,3 @@ Reglas:
   generados ni archivos que no tocaste.
 - No renombres variables, funciones, rutas ni textos existentes sin necesidad;
   si hace falta, avisa y explica por qué.
-- No agregues dependencias nuevas sin preguntar antes.
