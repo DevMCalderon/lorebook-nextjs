@@ -133,7 +133,7 @@ Sigue este flujo en orden. Las fases 1 a 3 ocurren **antes** de escribir código
 
 Antes de empezar, clasifica la tarea y dime solo el nivel. El nivel decide la profundidad de revisión y reporte, no si se pide aprobación ni la calidad o las pruebas.
 
-- **Verde:** textos, estilos, documentación, tests o refactors sin cambio de comportamiento. Avanzas con el plan aprobado, sin aprobaciones intermedias.
+- **Verde:** textos, estilos, documentación, tests o refactors sin cambio de comportamiento. Los cambios puros de docs/textos no esperan plan; el resto avanza con el plan aprobado y sin aprobaciones intermedias.
 - **Amarillo:** lógica de UI o negocio, Server Actions nuevas o cambios en varias capas. Avanza por lotes y pregunta solo si hay una decisión de producto o un efecto visible ambiguo.
 - **Rojo:** auth, Prisma/esquema/migraciones, borrado o restauración de datos, secretos, entorno, dependencias, cron, infraestructura o seguridad. Requiere plan aprobado y revisión del diff línea por línea.
 
