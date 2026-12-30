@@ -10,6 +10,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "typegen": "next typegen",
+    "docs:check": "node scripts/check-docs.mjs",
     "postinstall": "prisma generate",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.mts",

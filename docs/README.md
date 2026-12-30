@@ -19,6 +19,8 @@ documentos relevantes para tu tarea; no hace falta cargar todo.
   documento temático afectado en el mismo PR.
 - Si añades un documento nuevo, enlázalo en este índice y en la sección
   "Documentación modular" de `AGENTS.md`.
+- `npm run docs:check` (también en CI) valida que los enlaces relativos existan
+  y que todo documento esté enlazado desde este índice.
 - Mantén los documentos cortos y enfocados; si uno crece demasiado, divídelo
   por tema.
 - `AGENTS.md` contiene el proceso de trabajo y las reglas no negociables; los

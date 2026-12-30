@@ -13,6 +13,9 @@ darlo por terminado.
 - `npm run test:e2e` — pruebas E2E con Playwright; levanta su servidor en el
   puerto 3100 contra la base de pruebas.
 - `npm run lint` — ESLint.
+- `npm run docs:check` — valida que los enlaces relativos de `docs/` existan y
+  que `docs/README.md` enlace todos los documentos Markdown. Solo usa Node, sin
+  red ni IA.
 - `npm run typegen` — genera tipos de rutas de Next; necesario en un clon
   limpio antes de `tsc`.
 - `npx tsc --noEmit` — revisión de tipos.
@@ -56,6 +59,6 @@ darlo por terminado.
   abortan si falta `.env.test` o si sus URLs coinciden con las de `.env`.
 - Nunca sugieras `prisma migrate reset`, `prisma db push --force-reset` ni
   comandos destructivos sin confirmación.
-- CI (`.github/workflows/ci.yml`) ejecuta `lint`, `typegen`, `typecheck` y
-  `npm test` en el job `verify`, y un escaneo de secretos con Semgrep en
-  `security`.
+- CI (`.github/workflows/ci.yml`) ejecuta `docs:check`, `lint`, `typegen`,
+  `typecheck` y `npm test` en el job `verify`, y un escaneo de secretos con
+  Semgrep en `security`.
