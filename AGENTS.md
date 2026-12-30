@@ -28,7 +28,7 @@ Lorebook es una aplicación web para escritores que permite gestionar entidades 
 - Vitest + Testing Library/jsdom (unitarias e integración) y Playwright (E2E)
 - Despliegue en Vercel, con cron para purgar la papelera
 
-`package.json` es la fuente de versiones exactas. El detalle de arquitectura vive en `docs/architecture.md`.
+`package.json` declara los rangos de versiones y `package-lock.json` fija las versiones instaladas. El detalle de arquitectura vive en `docs/architecture.md`.
 
 ## Comandos
 

@@ -6,8 +6,8 @@ implica al editor.
 
 ## Stack
 
-El resumen del stack está en `AGENTS.md` y las versiones exactas en
-`package.json`.
+El resumen del stack está en `AGENTS.md`; `package.json` declara los rangos de
+versiones y `package-lock.json` fija las versiones instaladas.
 
 Antes de asumir una API de Next.js 16, consulta la guía instalada en
 `node_modules/next/dist/docs/`; esta versión tiene cambios respecto a versiones
