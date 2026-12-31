@@ -27,6 +27,15 @@ agentes y revisores para evitar falsos positivos.
 
 ## `src/lib/collaboration/`
 
+### Borradores locales
+
+- **Semilla inmutable y orden de materialización**: la semilla Yjs original se
+  guarda aparte del documento editable y nunca se deriva del estado actual. Se
+  crea la fila, se aplica el título y solo entonces se marca `created`; un
+  reintento con la respuesta perdida recupera la fila idempotente. Una vez
+  `created`, no se vuelve a llamar a `createDraftEntry` porque el documento del
+  servidor pudo cambiar.
+
 ### `client-session.ts`
 
 - **Reset y restauración de versión** (PR #10):

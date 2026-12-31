@@ -1,0 +1,152 @@
+"use client";
+
+// Coordina el paso de un borrador local a fila del servidor usando siempre la
+// semilla original y dejando el estado created solo tras confirmar título y fila.
+import { createDraftEntry } from "@/app/entries/actions/entry-creation-actions";
+import { updateEntryTitle } from "@/app/entries/actions/entry-actions";
+import { encodeBase64 } from "@/lib/collaboration/protocol";
+import {
+  getLocalDraft,
+  markLocalDraftCreated,
+  type LocalDraft,
+} from "@/lib/local-drafts";
+import { NonRetryableSaveError } from "@/lib/save-errors";
+
+const DEFAULT_SERVER_TITLE = "Untitled";
+
+const inFlight = new Map<string, Promise<LocalDraft>>();
+
+function inFlightKey(userId: string, draftId: string): string {
+  return `${userId}\u0000${draftId}`;
+}
+
+async function resolveDraftChain(
+  userId: string,
+  draftId: string,
+): Promise<string[]> {
+  const chain: string[] = [];
+  const seen = new Set<string>();
+  let currentId: string | null = draftId;
+
+  while (currentId !== null) {
+    if (seen.has(currentId)) {
+      throw new NonRetryableSaveError(
+        "The local draft has a cyclic parent relationship.",
+      );
+    }
+    seen.add(currentId);
+    const draft = await getLocalDraft(userId, currentId);
+    if (!draft) {
+      if (currentId === draftId) {
+        throw new NonRetryableSaveError("Local draft not found.");
+      }
+      break;
+    }
+    chain.push(currentId);
+    if (draft.status === "created") break;
+    currentId = draft.parentId;
+  }
+
+  return chain.reverse();
+}
+
+async function materializeDraft(
+  userId: string,
+  draftId: string,
+): Promise<LocalDraft> {
+  let draft = await getLocalDraft(userId, draftId);
+  if (!draft) {
+    throw new NonRetryableSaveError("Local draft not found.");
+  }
+  if (draft.status === "created") return draft;
+
+  const result = await createDraftEntry({
+    entryId: draft.id,
+    parentId: draft.parentId,
+    seedYdoc: encodeBase64(draft.seedYdoc),
+  });
+  if (!result.ok) {
+    throw new NonRetryableSaveError(result.error);
+  }
+
+  while (true) {
+    const serverTitle = draft.title || DEFAULT_SERVER_TITLE;
+    const titleResult = await updateEntryTitle(draft.id, serverTitle);
+    if (!titleResult.ok) {
+      throw new NonRetryableSaveError(titleResult.error);
+    }
+
+    const created = await markLocalDraftCreated(
+      userId,
+      draft.id,
+      draft.title,
+    );
+    if (created) return created;
+
+    const refreshed = await getLocalDraft(userId, draft.id);
+    if (!refreshed) {
+      throw new NonRetryableSaveError("Local draft not found.");
+    }
+    if (refreshed.status === "created") return refreshed;
+    draft = refreshed;
+  }
+}
+
+function materializeSingleDraft(
+  userId: string,
+  draftId: string,
+): Promise<LocalDraft> {
+  const key = inFlightKey(userId, draftId);
+  const existing = inFlight.get(key);
+  if (existing) return existing;
+
+  const task = materializeDraft(userId, draftId).finally(() => {
+    if (inFlight.get(key) === task) {
+      inFlight.delete(key);
+    }
+  });
+  inFlight.set(key, task);
+  return task;
+}
+
+export function isLocalDraftMaterializing(
+  userId: string,
+  draftId: string,
+): boolean {
+  return inFlight.has(inFlightKey(userId, draftId));
+}
+
+async function runMaterialization(
+  userId: string,
+  draftId: string,
+): Promise<LocalDraft> {
+  const chain = await resolveDraftChain(userId, draftId);
+  let result: LocalDraft | null = null;
+  for (const currentId of chain) {
+    result =
+      currentId === draftId
+        ? await materializeDraft(userId, currentId)
+        : await materializeSingleDraft(userId, currentId);
+  }
+  if (!result) {
+    throw new NonRetryableSaveError("Local draft not found.");
+  }
+  return result;
+}
+
+export function materializeLocalDraft(
+  userId: string,
+  draftId: string,
+): Promise<LocalDraft> {
+  const key = inFlightKey(userId, draftId);
+  const existing = inFlight.get(key);
+  if (existing) return existing;
+
+  const task = runMaterialization(userId, draftId).finally(() => {
+    if (inFlight.get(key) === task) {
+      inFlight.delete(key);
+    }
+  });
+  inFlight.set(key, task);
+  return task;
+}

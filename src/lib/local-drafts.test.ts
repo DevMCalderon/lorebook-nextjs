@@ -1,0 +1,105 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createFakeIndexedDb } from "../../test-support/fakeIndexeddb";
+import {
+  createLocalDraft,
+  deleteLocalDraft,
+  getLocalDraft,
+  listLocalDrafts,
+  markLocalDraftCreated,
+  updateLocalDraftTitle,
+} from "./local-drafts";
+
+const userA = "user-a";
+const userB = "user-b";
+const seed = new Uint8Array([1, 2, 3, 4]);
+
+beforeEach(() => {
+  vi.stubGlobal("indexedDB", createFakeIndexedDb().indexedDB);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("local drafts", () => {
+  it("guarda la semilla exacta y aísla los borradores entre usuarios", async () => {
+    const draft = await createLocalDraft(userA, {
+      parentId: "parent-1",
+      title: "Idea",
+      seedYdoc: seed,
+    });
+
+    expect(draft.id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
+    expect(draft).toMatchObject({
+      userId: userA,
+      parentId: "parent-1",
+      title: "Idea",
+      status: "local",
+    });
+    expect(await getLocalDraft(userA, draft.id)).toEqual(draft);
+    expect(await getLocalDraft(userB, draft.id)).toBeNull();
+    expect(await listLocalDrafts(userA)).toEqual([draft]);
+    expect(await listLocalDrafts(userB)).toEqual([]);
+    await expect(
+      updateLocalDraftTitle(userB, draft.id, "Other user"),
+    ).rejects.toThrow("Local draft not found");
+    expect(await deleteLocalDraft(userB, draft.id)).toBeNull();
+    expect(await getLocalDraft(userA, draft.id)).toEqual(draft);
+  });
+
+  it("solo permite cambiar el título mientras el borrador es local", async () => {
+    const draft = await createLocalDraft(userA, {
+      title: "Initial",
+      seedYdoc: seed,
+    });
+
+    const updated = await updateLocalDraftTitle(
+      userA,
+      draft.id,
+      "Updated title",
+    );
+    expect(updated.title).toBe("Updated title");
+    expect(Array.from(updated.seedYdoc)).toEqual(Array.from(seed));
+
+    expect(
+      await markLocalDraftCreated(userA, draft.id, "Stale title"),
+    ).toBeNull();
+    expect((await getLocalDraft(userA, draft.id))?.status).toBe("local");
+
+    const created = await markLocalDraftCreated(
+      userA,
+      draft.id,
+      "Updated title",
+    );
+    expect(created?.status).toBe("created");
+    await expect(
+      updateLocalDraftTitle(userA, draft.id, "Late title"),
+    ).rejects.toThrow("already created");
+    expect(await deleteLocalDraft(userA, draft.id)).toBeNull();
+    expect((await getLocalDraft(userA, draft.id))?.status).toBe("created");
+  });
+
+  it("elimina el borrador solo del usuario que lo posee", async () => {
+    const draft = await createLocalDraft(userA, {
+      title: "Delete me",
+      seedYdoc: seed,
+    });
+
+    expect(await deleteLocalDraft(userA, draft.id)).toEqual(draft);
+    expect(await getLocalDraft(userA, draft.id)).toBeNull();
+    expect(await listLocalDrafts(userA)).toEqual([]);
+  });
+
+  it("falla explícitamente cuando IndexedDB no está disponible", async () => {
+    vi.stubGlobal("indexedDB", undefined);
+
+    await expect(
+      createLocalDraft(userA, { title: "Offline", seedYdoc: seed }),
+    ).rejects.toThrow("IndexedDB is not available");
+    await expect(listLocalDrafts(userA)).rejects.toThrow(
+      "IndexedDB is not available",
+    );
+  });
+});

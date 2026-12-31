@@ -61,3 +61,30 @@ presencia o navegación relacionada con el editor. Ver también
 - Si una sesión solo local tiene cambios en memoria y no hay persistencia
   disponible, `release()` debe rechazar de forma reintentable y conservar la
   sesión; nunca descartar cambios sin una copia durable.
+
+## Borradores locales
+
+- Los metadatos de un borrador se guardan en IndexedDB por usuario: UUID,
+  padre, título, estado (`local` o `created`) y la semilla Yjs original como
+  bytes inmutables. El documento editable sigue usando la persistencia normal
+  de la entry, con el UUID como identificador; no se migra su formato.
+- La semilla no se actualiza cuando el usuario edita el documento. Los
+  reintentos de materialización siempre envían la semilla guardada, nunca el
+  estado Yjs actual.
+- La materialización sigue este orden: crear la fila con el UUID y la semilla
+  originales mediante `createDraftEntry`, aplicar el título local con
+  `updateEntryTitle` y solo entonces marcar el borrador como `created`. Si se
+  pierde una respuesta antes de `created`, el reintento recupera la fila
+  existente mediante la idempotencia del servidor.
+- Un borrador con estado `created` no vuelve a llamar a `createDraftEntry`: su
+  documento del servidor puede haber cambiado y ya no coincidir con la semilla.
+  La activación de la sesión se hace después con `activateSync` usando la
+  semilla original como línea base.
+- Antes de crear un borrador se materializan los padres que también sean
+  borradores locales. El estado `created` se confirma con el título esperado:
+  si el título local cambió durante la petición, se aplica el nuevo antes de
+  marcar.
+- El descarte local solo se permite con estado `local` y sin materialización
+  en curso. Primero se borran los metadatos —punto de confirmación— y después
+  las bases Yjs y claves auxiliares del UUID; si la limpieza queda bloqueada
+  por otra pestaña, el borrador ya no puede reaparecer y el fallo se informa.
