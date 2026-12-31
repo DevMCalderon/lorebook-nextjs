@@ -1433,13 +1433,19 @@ export class EntryCollaborationClient {
       }
       this.ackedStateVector = baseVector;
       this.ackedDeleteSet = baseDeleteSet;
-      this.dirty =
-        this.dirty ||
-        hasUnacknowledgedChanges(
-          this.doc,
-          this.ackedStateVector,
-          this.ackedDeleteSet,
-        );
+      const hasPendingChanges = hasUnacknowledgedChanges(
+        this.doc,
+        this.ackedStateVector,
+        this.ackedDeleteSet,
+      );
+      this.dirty = this.dirty || hasPendingChanges;
+      if (hasPendingChanges && !this.snapshot.hasPendingChanges) {
+        this.setSnapshot({
+          status: "pending",
+          error: null,
+          hasPendingChanges: true,
+        });
+      }
     } finally {
       baseDoc.destroy();
     }

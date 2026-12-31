@@ -539,6 +539,35 @@ describe("EntryCollaborationClient", () => {
     }
   });
 
+  it("publica cambios pendientes descubiertos al aplicar la base si falla el envío", async () => {
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    seeded.doc.getMap("scratch").set("keep", "value");
+    const baseline = encodeYjsState(seeded.doc);
+    const local = createEntryYDocFromState(baseline);
+    local.getMap("scratch").delete("keep");
+    const localStorage = encodeYjsState(local);
+    local.destroy();
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: localStorage,
+      initialContent: [],
+    });
+
+    try {
+      await client.startLocal();
+      await client.activateSync(baseline);
+
+      expect(client.getSnapshot().hasPendingChanges).toBe(true);
+      expect(client.hasPendingSyncWork()).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("espera a la persistencia local antes de activar sync", async () => {
     installFakeIndexedDb();
     fakePersistence.state.syncResolves = false;
