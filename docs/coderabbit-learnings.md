@@ -50,6 +50,15 @@ agentes y revisores para evitar falsos positivos.
   comprobación antes de borrar deja otra ventana. La materialización que
   encuentra un descarte en curso espera su término y decide después con el
   almacenamiento fresco, nunca se solapa con él.
+- **Exclusión entre pestañas de la materialización** (PR #23): un Map declarado
+  en el módulo no coordina otras pestañas y comprobar el título después de
+  escribirlo tampoco evita la sobrescritura. Otra pestaña puede confirmar
+  `created` mientras la primera tiene su escritura de título en vuelo; al ser
+  `updateEntryTitle` last-write-wins, la escritura vieja queda al final y el
+  confirmador ya no la repara porque el estado `created` es definitivo. La
+  exclusión debe vivir en un almacenamiento compartido del navegador —Web Locks
+  por usuario y UUID— y cubrir lectura, creación, título y confirmación. El
+  descarte no necesita esa exclusión: ya lo frena el estado `creating` durable.
 
 ### `client-session.ts`
 

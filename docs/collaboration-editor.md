@@ -100,3 +100,12 @@ presencia o navegación relacionada con el editor. Ver también
   metadatos —punto de confirmación— y después las bases Yjs y claves auxiliares
   del UUID; si la limpieza queda bloqueada por otra pestaña, el borrador ya no
   puede reaparecer y el fallo se informa.
+- La sección crítica de la materialización —lectura del borrador, reclamo
+  `creating`, creación de la fila, escritura del título y confirmación `created`—
+  se excluye entre pestañas por usuario y UUID con Web Locks, porque la reserva en
+  memoria solo coordina una instancia del módulo y `updateEntryTitle` es
+  last-write-wins. La pestaña que llega después espera y decide con el
+  almacenamiento fresco. Si el navegador no expone Web Locks (contexto no seguro)
+  no hay dónde excluirlas y esa garantía se pierde; el descarte sigue protegido
+  entre pestañas por el estado `creating` y por el borrado condicional de los
+  metadatos.

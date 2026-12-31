@@ -14,6 +14,7 @@ import {
 import { NonRetryableSaveError } from "@/lib/save-errors";
 
 const DEFAULT_SERVER_TITLE = "Untitled";
+const TAB_LOCK_PREFIX = "lorebook-local-draft:";
 
 // Reserva exclusiva por borrador: descarte y materialización no pueden
 // solaparse, así que ambos registran su operación antes del primer await.
@@ -49,6 +50,27 @@ function inFlightKey(userId: string, draftId: string): string {
   return `${userId}\u0000${draftId}`;
 }
 
+// Reserva exclusiva entre pestañas por usuario y UUID. El Map `operations` solo
+// evita solaparse dentro de esta instancia; otra pestaña puede materializar el
+// mismo borrador y dejar un título viejo sobre la fila ya confirmada, así que
+// la exclusión vive en el almacenamiento compartido del navegador y cubre toda
+// la secuencia. Sin Web Locks (p. ej. contexto no seguro) no hay dónde
+// excluirlas: se mantiene el comportamiento de una sola pestaña.
+function withDraftTabLock<T>(
+  userId: string,
+  draftId: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (!locks) return task();
+  // lib.dom tipa request como Promise<T> con callback () => T, pero la API real
+  // espera lo que devuelve el callback, así que T ya es el resultado de la tarea.
+  return locks.request(
+    `${TAB_LOCK_PREFIX}${inFlightKey(userId, draftId)}`,
+    () => task(),
+  ) as Promise<T>;
+}
+
 async function resolveDraftChain(
   userId: string,
   draftId: string,
@@ -79,7 +101,16 @@ async function resolveDraftChain(
   return chain.reverse();
 }
 
-async function materializeDraft(
+function materializeDraft(
+  userId: string,
+  draftId: string,
+): Promise<LocalDraft> {
+  return withDraftTabLock(userId, draftId, () =>
+    materializeDraftExclusive(userId, draftId),
+  );
+}
+
+async function materializeDraftExclusive(
   userId: string,
   draftId: string,
 ): Promise<LocalDraft> {
