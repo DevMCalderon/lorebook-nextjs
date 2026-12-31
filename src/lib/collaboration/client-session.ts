@@ -665,6 +665,28 @@ function filterLegacyPersistenceDoc(target: Y.Doc, legacy: Y.Doc): boolean {
   return true;
 }
 
+function deleteSetContains(
+  container: ReturnType<typeof Y.createDeleteSetFromStructStore>,
+  candidate: ReturnType<typeof Y.createDeleteSetFromStructStore>,
+): boolean {
+  for (const [client, items] of candidate.clients) {
+    const own = container.clients.get(client);
+    if (!own) return false;
+    for (const item of items) {
+      let cursor = item.clock;
+      const end = item.clock + item.len;
+      for (const range of own) {
+        if (range.clock + range.len <= cursor) continue;
+        if (range.clock > cursor) break;
+        cursor = Math.max(cursor, range.clock + range.len);
+        if (cursor >= end) break;
+      }
+      if (cursor < end) return false;
+    }
+  }
+  return true;
+}
+
 function hasUnacknowledgedChanges(
   doc: Y.Doc,
   ackedStateVector: Uint8Array | null,
@@ -790,6 +812,7 @@ export class EntryCollaborationClient {
   private releasing = false;
   private disposed = false;
   private initialized = false;
+  private syncActivated = false;
   private pollingAttached = false;
   private initPromise: Promise<void> | null = null;
   private releasePromise: Promise<void> | null = null;
@@ -902,6 +925,39 @@ export class EntryCollaborationClient {
   }
 
   start(): Promise<void> {
+    this.syncActivated = true;
+    return this.beginSync(this.startLocalSession());
+  }
+
+  startLocal(): Promise<void> {
+    return this.startLocalSession();
+  }
+
+  async activateSync(baseState: Uint8Array): Promise<void> {
+    if (this.disposed) return;
+    if (this.syncActivated) {
+      throw new Error("Sync is already active");
+    }
+    if (this.seedBlocks !== null) {
+      throw new Error(
+        "Cannot activate sync from a baseline while seed blocks are pending",
+      );
+    }
+    const localReady = this.startLocalSession();
+    await localReady;
+    if (this.disposed || this.stopped || this.releasing) return;
+    if (this.syncActivated) {
+      throw new Error("Sync is already active");
+    }
+    if (this.persistencePending) {
+      throw new Error("Local changes are still loading. Please try again.");
+    }
+    this.applySyncBaseline(baseState);
+    this.syncActivated = true;
+    await this.beginSync(Promise.resolve());
+  }
+
+  private startLocalSession(): Promise<void> {
     if (this.disposed) return Promise.resolve();
     if (this.disposeTimer) {
       clearTimeout(this.disposeTimer);
@@ -912,17 +968,28 @@ export class EntryCollaborationClient {
 
     if (!this.initPromise) {
       this.started = true;
-      this.initPromise = this.initialize();
-    } else {
-      if (!this.pollingAttached) {
-        this.attachPolling();
-      }
-      if (this.initialized) {
-        this.triggerSync();
-      }
+      this.initPromise = this.initializeLocal();
     }
 
     return this.initPromise;
+  }
+
+  private async beginSync(localReady: Promise<void>): Promise<void> {
+    await localReady;
+    if (
+      this.disposed ||
+      this.stopped ||
+      this.releasing ||
+      !this.syncActivated
+    ) {
+      return;
+    }
+    this.attachPolling();
+    try {
+      await this.syncNow();
+    } catch {
+      // El error ya quedó reflejado en el snapshot para la interfaz.
+    }
   }
 
   stop(): void {
@@ -985,6 +1052,20 @@ export class EntryCollaborationClient {
       }
       if (this.disposed) return;
 
+      if (!this.syncActivated) {
+        const recovered = await this.waitForPendingRecovery();
+        if (this.disposed) return;
+        if (!recovered) {
+          throw new Error(
+            "Local changes are still loading. Please try again.",
+          );
+        }
+        if (!this.stopped) {
+          this.dispose();
+        }
+        return;
+      }
+
       while (!this.disposed && !this.stopped) {
         if (this.dirty || this.seedBlocks !== null) {
           await this.syncNow();
@@ -1018,6 +1099,9 @@ export class EntryCollaborationClient {
   }
 
   flush(): Promise<void> {
+    if (!this.syncActivated) {
+      return Promise.reject(new Error("Sync is not active"));
+    }
     this.clearDebounceTimer();
     if (!this.dirty) {
       return Promise.resolve();
@@ -1026,6 +1110,9 @@ export class EntryCollaborationClient {
   }
 
   retry(): Promise<void> {
+    if (!this.syncActivated) {
+      return Promise.reject(new Error("Sync is not active"));
+    }
     return this.syncNow();
   }
 
@@ -1089,21 +1176,13 @@ export class EntryCollaborationClient {
     );
   }
 
-  private async initialize(): Promise<void> {
+  private async initializeLocal(): Promise<void> {
     if (this.disposed) return;
     this.setSnapshot({ status: "connecting", error: null });
     this.persistenceStartupDelayed = false;
     this.trackPersistenceStartup(this.startInitialPersistence());
     await this.waitForPersistenceReady();
     this.initialized = true;
-    if (this.disposed || this.stopped || this.releasing) return;
-
-    this.attachPolling();
-    try {
-      await this.syncNow();
-    } catch {
-      // El error ya quedó reflejado en el snapshot para la interfaz.
-    }
   }
 
   private attachPolling(): void {
@@ -1163,6 +1242,7 @@ export class EntryCollaborationClient {
   }
 
   private triggerSync(): void {
+    if (!this.syncActivated) return;
     void this.syncNow().catch(() => {
       // El fallo queda reflejado en el snapshot.
     });
@@ -1320,6 +1400,45 @@ export class EntryCollaborationClient {
     }
   }
 
+  private applySyncBaseline(baseState: Uint8Array): void {
+    const baseDoc = createEntryYDocFromState(baseState);
+    try {
+      const baseVector = encodeYjsStateVector(baseDoc);
+      const localClocks = Y.decodeStateVector(
+        encodeYjsStateVector(this.doc),
+      );
+      for (const [client, clock] of Y.decodeStateVector(baseVector)) {
+        if ((localClocks.get(client) ?? 0) < clock) {
+          throw new Error(
+            "Sync baseline is not contained in the local document",
+          );
+        }
+      }
+      const baseDeleteSet = Y.createDeleteSetFromStructStore(baseDoc.store);
+      if (
+        !deleteSetContains(
+          Y.createDeleteSetFromStructStore(this.doc.store),
+          baseDeleteSet,
+        )
+      ) {
+        throw new Error(
+          "Sync baseline is not contained in the local document",
+        );
+      }
+      this.ackedStateVector = baseVector;
+      this.ackedDeleteSet = baseDeleteSet;
+      this.dirty =
+        this.dirty ||
+        hasUnacknowledgedChanges(
+          this.doc,
+          this.ackedStateVector,
+          this.ackedDeleteSet,
+        );
+    } finally {
+      baseDoc.destroy();
+    }
+  }
+
   private loadAckedStateVector(): Uint8Array | null {
     if (typeof sessionStorage === "undefined") return null;
     try {
@@ -1372,7 +1491,14 @@ export class EntryCollaborationClient {
       });
     }
     this.clearDebounceTimer();
-    if (this.stopped || this.releasing || this.disposed) return;
+    if (
+      this.stopped ||
+      this.releasing ||
+      this.disposed ||
+      !this.syncActivated
+    ) {
+      return;
+    }
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
       this.triggerSync();
@@ -1380,7 +1506,7 @@ export class EntryCollaborationClient {
   }
 
   private syncNow(): Promise<void> {
-    if (this.disposed) return Promise.resolve();
+    if (this.disposed || !this.syncActivated) return Promise.resolve();
     this.syncRequested = true;
 
     if (this.activeSync) return this.activeSync;

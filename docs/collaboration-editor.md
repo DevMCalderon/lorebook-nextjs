@@ -54,3 +54,7 @@ presencia o navegación relacionada con el editor. Ver también
   limpieza de timers/listeners/suscripciones/observadores y el fallback en
   memoria cuando IndexedDB no está disponible.
 - No dejes rechazos de promesas sin manejar ni catches vacíos.
+- La sesión puede abrir la persistencia local sin red y activar sync después
+  desde una instantánea ya confirmada por el servidor. El primer envío debe ser
+  el delta contra esa base, no una semilla completa; la base incluye vector de
+  estado y borrados, no solo el vector.
