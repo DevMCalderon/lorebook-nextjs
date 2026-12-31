@@ -365,6 +365,446 @@ describe("EntryCollaborationClient", () => {
     }
   });
 
+  it("abre la persistencia local sin red y activa sync después", async () => {
+    installFakeIndexedDb();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.startLocal();
+      expect(fakePersistence.state.names).toHaveLength(1);
+
+      vi.useFakeTimers();
+      try {
+        client.getBundle().doc.getMap("scratch").set("edit", "local");
+        await expect(client.flush()).rejects.toThrow("Sync is not active");
+        await expect(client.retry()).rejects.toThrow("Sync is not active");
+
+        await vi.advanceTimersByTimeAsync(2_000);
+        window.dispatchEvent(new Event("online"));
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(60_000);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("activa sync desde una instantánea confirmada y envía solo el delta", async () => {
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    seeded.doc.getMap("scratch").set("text", "base");
+    const baseline = encodeYjsState(seeded.doc);
+    const serverState = encodeBase64(baseline);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+              update: [serverState],
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: baseline,
+      initialContent: [],
+    });
+
+    try {
+      await client.startLocal();
+      client.getBundle().doc.getMap("scratch").set("text", "edited");
+      await client.activateSync(baseline);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const firstRequest = parseRequest(fetchMock.mock.calls[0]);
+      expect(firstRequest.documents[0].seed).toBeUndefined();
+      expect(firstRequest.documents[0].update).toBeDefined();
+
+      const delta = decodeUpdatePayload(firstRequest.documents[0].update!);
+      expect(Y.decodeUpdate(delta).structs.length).toBeLessThan(
+        Y.decodeUpdate(baseline).structs.length,
+      );
+
+      const restored = createEntryYDocFromState(baseline);
+      try {
+        Y.applyUpdate(restored, delta);
+        expect(restored.getMap("scratch").get("text")).toBe("edited");
+      } finally {
+        restored.destroy();
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("no reenvía la semilla al activar sync sin ediciones locales", async () => {
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const baseline = encodeYjsState(seeded.doc);
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: baseline,
+      initialContent: [],
+    });
+
+    try {
+      await client.startLocal();
+      await client.activateSync(baseline);
+
+      const request = parseRequest(fetchMock.mock.calls[0]);
+      expect(request.documents[0].seed).toBeUndefined();
+      if (request.documents[0].update) {
+        const delta = decodeUpdatePayload(request.documents[0].update);
+        expect(Y.decodeUpdate(delta).structs).toHaveLength(0);
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("conserva pendiente un borrado local anterior a la activación", async () => {
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    seeded.doc.getMap("scratch").set("keep", "value");
+    const baseline = encodeYjsState(seeded.doc);
+    const local = createEntryYDocFromState(baseline);
+    local.getMap("scratch").delete("keep");
+    const localStorage = encodeYjsState(local);
+    local.destroy();
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: localStorage,
+      initialContent: [],
+    });
+
+    try {
+      await client.startLocal();
+      await client.activateSync(baseline);
+
+      const request = parseRequest(fetchMock.mock.calls[0]);
+      const delta = decodeUpdatePayload(request.documents[0].update!);
+      const restored = createEntryYDocFromState(baseline);
+      try {
+        Y.applyUpdate(restored, delta);
+        expect(restored.getMap("scratch").has("keep")).toBe(false);
+      } finally {
+        restored.destroy();
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("publica cambios pendientes descubiertos al aplicar la base si falla el envío", async () => {
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    seeded.doc.getMap("scratch").set("keep", "value");
+    const baseline = encodeYjsState(seeded.doc);
+    const local = createEntryYDocFromState(baseline);
+    local.getMap("scratch").delete("keep");
+    const localStorage = encodeYjsState(local);
+    local.destroy();
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createClient({
+      initialYdoc: localStorage,
+      initialContent: [],
+    });
+
+    try {
+      await client.startLocal();
+      await client.activateSync(baseline);
+
+      expect(client.getSnapshot().hasPendingChanges).toBe(true);
+      expect(client.hasPendingSyncWork()).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("espera a la persistencia local antes de activar sync", async () => {
+    installFakeIndexedDb();
+    fakePersistence.state.syncResolves = false;
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const baseline = encodeYjsState(seeded.doc);
+    const client = createClient({
+      initialYdoc: baseline,
+      initialContent: [],
+    });
+
+    try {
+      const localPromise = client.startLocal();
+      const activation = client.activateSync(baseline);
+      for (
+        let attempt = 0;
+        attempt < 20 && !fakePersistence.state.resolvePendingSync;
+        attempt += 1
+      ) {
+        await Promise.resolve();
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(fakePersistence.state.resolvePendingSync).not.toBeNull();
+
+      fakePersistence.state.resolvePendingSync?.();
+      await localPromise;
+      await activation;
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("valida la base después de recuperar IndexedDB", async () => {
+    installFakeIndexedDb();
+    fakePersistence.state.syncResolves = false;
+    const fetchMock = vi.fn().mockImplementation(async () =>
+      jsonResponse(
+        syncResponseSchema.parse({
+          documents: [
+            {
+              documentId: "entry-1",
+              version: 1,
+              generation: 0,
+            },
+          ],
+          entryName: "Entry",
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const oldSeed = seedEntryDocument([paragraph("Viejo")]);
+    const recovered = seedEntryDocument([paragraph("Recuperado")]);
+    const recoveredState = encodeYjsState(recovered.doc);
+    fakePersistence.state.onSync = (_persistence, _name, doc) => {
+      Y.applyUpdate(doc as Y.Doc, recoveredState);
+    };
+    const client = createClient({
+      initialYdoc: oldSeed.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      void client.startLocal();
+      const activation = client.activateSync(recoveredState);
+      for (
+        let attempt = 0;
+        attempt < 20 && !fakePersistence.state.resolvePendingSync;
+        attempt += 1
+      ) {
+        await Promise.resolve();
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(fakePersistence.state.resolvePendingSync).not.toBeNull();
+
+      fakePersistence.state.resolvePendingSync?.();
+      await expect(activation).resolves.toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("distingue una carga local pendiente de una base incompatible", async () => {
+    installFakeIndexedDb();
+    fakePersistence.state.syncResolves = false;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const baseline = encodeYjsState(seeded.doc);
+    const client = createClient({
+      initialYdoc: baseline,
+      initialContent: [],
+    });
+
+    try {
+      vi.useFakeTimers();
+      try {
+        void client.startLocal();
+        const activation = client.activateSync(baseline);
+        const expectation = expect(activation).rejects.toThrow(
+          "Local changes are still loading. Please try again.",
+        );
+        await vi.advanceTimersByTimeAsync(3_000);
+        await expectation;
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("rechaza una base que no está contenida en el documento local", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const localSeed = seedEntryDocument([paragraph("Local")]);
+    const otherSeed = seedEntryDocument([paragraph("Otra")]);
+    const foreignBaseline = encodeYjsState(otherSeed.doc);
+    const client = createClient({
+      initialYdoc: localSeed.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.startLocal();
+      await expect(client.activateSync(foreignBaseline)).rejects.toThrow(
+        "Sync baseline is not contained in the local document",
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("libera una sesión solo local sin sincronizar", async () => {
+    installFakeIndexedDb();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    await client.startLocal();
+    client.getBundle().doc.getMap("scratch").set("edit", "local");
+    await expect(client.release()).resolves.toBeUndefined();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fakePersistence.state.destroyed).toBeGreaterThan(0);
+  });
+
+  it("conserva una sesión local sin IndexedDB si tiene cambios pendientes", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("indexedDB", undefined);
+    vi.stubGlobal("fetch", fetchMock);
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.startLocal();
+      const doc = client.getBundle().doc;
+      doc.getMap("scratch").set("edit", "local");
+      await expect(client.release()).rejects.toThrow(
+        "Could not save local changes. Please try again.",
+      );
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(doc.getMap("scratch").get("edit")).toBe("local");
+      expect(client.hasPendingSyncWork()).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("conserva una sesión local si IndexedDB falla al abrir con cambios", async () => {
+    installFakeIndexedDb();
+    fakePersistence.state.openRejects = true;
+    fakePersistence.state.syncResolves = false;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.startLocal();
+      const doc = client.getBundle().doc;
+      doc.getMap("scratch").set("edit", "local");
+      await expect(client.release()).rejects.toThrow(
+        "Could not save local changes. Please try again.",
+      );
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(doc.getMap("scratch").get("edit")).toBe("local");
+      expect(client.hasPendingSyncWork()).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("libera una sesión local sin IndexedDB si no hay cambios", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("indexedDB", undefined);
+    vi.stubGlobal("fetch", fetchMock);
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    await client.startLocal();
+    await expect(client.release()).resolves.toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("no marca pendientes los cambios del servidor aunque el ACK almacenado sea antiguo", async () => {
     installFakeIndexedDb();
     const seeded = seedEntryDocument([paragraph("Hola")]);
