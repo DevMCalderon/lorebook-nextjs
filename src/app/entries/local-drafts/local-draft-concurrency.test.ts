@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   getLocalDraft: vi.fn(),
   deleteLocalDraft: vi.fn(),
   markLocalDraftCreated: vi.fn(),
+  setLocalDraftCreationState: vi.fn(),
   createDraftEntry: vi.fn(),
   updateEntryTitle: vi.fn(),
   deleteLocalEntryPersistence: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock("@/lib/local-drafts", () => ({
   getLocalDraft: mocks.getLocalDraft,
   deleteLocalDraft: mocks.deleteLocalDraft,
   markLocalDraftCreated: mocks.markLocalDraftCreated,
+  setLocalDraftCreationState: mocks.setLocalDraftCreationState,
 }));
 
 vi.mock("@/app/entries/actions/entry-creation-actions", () => ({
@@ -78,6 +80,16 @@ beforeEach(() => {
       const created = { ...draft, status: "created" as const };
       drafts.set(key(userId, id), created);
       return created;
+    },
+  );
+  mocks.setLocalDraftCreationState.mockImplementation(
+    async (userId: string, id: string, status: "local" | "creating") => {
+      const draft = drafts.get(key(userId, id));
+      if (!draft) return null;
+      if (draft.status === "created") return draft;
+      const updated = { ...draft, status };
+      drafts.set(key(userId, id), updated);
+      return updated;
     },
   );
   mocks.createDraftEntry.mockImplementation(
@@ -168,5 +180,68 @@ describe("descarte y materialización del mismo borrador", () => {
     expect(drafts.get(key(user, draftId))?.status).toBe("created");
     expect(mocks.deleteLocalDraft).not.toHaveBeenCalled();
     expect(mocks.deleteLocalEntryPersistence).not.toHaveBeenCalled();
+  });
+
+  it.each(["createDraftEntry", "updateEntryTitle"] as const)(
+    "no permite descartar si se pierde la respuesta de %s y permite reintentar",
+    async (lostCall) => {
+      addDraft();
+      if (lostCall === "createDraftEntry") {
+        mocks.createDraftEntry.mockImplementationOnce(
+          async (input: { entryId: string; seedYdoc: string }) => {
+            serverRows.set(input.entryId, input.seedYdoc);
+            throw new Error("response lost");
+          },
+        );
+      } else {
+        mocks.updateEntryTitle.mockRejectedValueOnce(new Error("response lost"));
+      }
+
+      await expect(materializeLocalDraft(user, draftId)).rejects.toThrow(
+        "response lost",
+      );
+      await expect(discardLocalDraft(user, draftId)).rejects.toThrow(
+        "may already exist",
+      );
+
+      expect(serverRows.size).toBe(1);
+      expect(drafts.get(key(user, draftId))?.status).toBe("creating");
+      expect(mocks.deleteLocalEntryPersistence).not.toHaveBeenCalled();
+      await expect(materializeLocalDraft(user, draftId)).resolves.toMatchObject({
+        status: "created",
+      });
+    },
+  );
+
+  it("permite descartar cuando el servidor confirma que no existe la fila", async () => {
+    addDraft();
+    mocks.createDraftEntry.mockResolvedValue({
+      ok: false,
+      error: "Parent entry not found.",
+      rowAbsent: true,
+    });
+
+    await expect(materializeLocalDraft(user, draftId)).rejects.toThrow(
+      "Parent entry not found.",
+    );
+    await discardLocalDraft(user, draftId);
+
+    expect(drafts.has(key(user, draftId))).toBe(false);
+  });
+
+  it("mantiene el bloqueo ante un rechazo que no descarta que exista la fila", async () => {
+    addDraft();
+    mocks.createDraftEntry.mockResolvedValue({
+      ok: false,
+      error: "Could not create this entry.",
+    });
+
+    await expect(materializeLocalDraft(user, draftId)).rejects.toThrow(
+      "Could not create this entry.",
+    );
+    await expect(discardLocalDraft(user, draftId)).rejects.toThrow(
+      "may already exist",
+    );
+    expect(drafts.get(key(user, draftId))?.status).toBe("creating");
   });
 });

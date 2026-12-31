@@ -169,6 +169,7 @@ describe("entry tree coordination", () => {
       await expect(createPromise).resolves.toEqual({
         ok: false,
         error: "Parent entry not found.",
+        rowAbsent: true,
       });
     } finally {
       releaseDelete.resolve();

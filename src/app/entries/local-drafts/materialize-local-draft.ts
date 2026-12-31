@@ -8,6 +8,7 @@ import { encodeBase64 } from "@/lib/collaboration/protocol";
 import {
   getLocalDraft,
   markLocalDraftCreated,
+  setLocalDraftCreationState,
   type LocalDraft,
 } from "@/lib/local-drafts";
 import { NonRetryableSaveError } from "@/lib/save-errors";
@@ -82,7 +83,8 @@ async function materializeDraft(
   userId: string,
   draftId: string,
 ): Promise<LocalDraft> {
-  let draft = await getLocalDraft(userId, draftId);
+  // Se marca antes de llamar: si se pierde la respuesta, no se podrá descartar.
+  let draft = await setLocalDraftCreationState(userId, draftId, "creating");
   if (!draft) {
     throw new NonRetryableSaveError("Local draft not found.");
   }
@@ -94,6 +96,9 @@ async function materializeDraft(
     seedYdoc: encodeBase64(draft.seedYdoc),
   });
   if (!result.ok) {
+    if (result.rowAbsent) {
+      await setLocalDraftCreationState(userId, draft.id, "local");
+    }
     throw new NonRetryableSaveError(result.error);
   }
 

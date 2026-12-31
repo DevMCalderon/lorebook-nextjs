@@ -102,6 +102,28 @@ describe("discardLocalDraft", () => {
     expect(mocks.deleteLocalEntryPersistence).not.toHaveBeenCalled();
   });
 
+  it("no descarta un borrador cuya creación ya se intentó", async () => {
+    mocks.getLocalDraft.mockResolvedValue({ ...draft, status: "creating" });
+
+    await expect(discardLocalDraft(user, draftId)).rejects.toThrow(
+      "may already exist",
+    );
+    expect(mocks.deleteLocalDraft).not.toHaveBeenCalled();
+    expect(mocks.deleteLocalEntryPersistence).not.toHaveBeenCalled();
+  });
+
+  it("falla si otra pestaña cambia el estado antes de borrar", async () => {
+    mocks.getLocalDraft
+      .mockResolvedValueOnce(draft)
+      .mockResolvedValueOnce({ ...draft, status: "creating" });
+    mocks.deleteLocalDraft.mockResolvedValue(null);
+
+    await expect(discardLocalDraft(user, draftId)).rejects.toBeInstanceOf(
+      NonRetryableSaveError,
+    );
+    expect(mocks.deleteLocalEntryPersistence).not.toHaveBeenCalled();
+  });
+
   it("es idempotente si el borrador ya no existe", async () => {
     mocks.getLocalDraft.mockResolvedValue(null);
 

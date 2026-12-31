@@ -12,7 +12,8 @@ import {
   openLocalDraftDatabase,
 } from "./local-draft-storage";
 
-export type LocalDraftStatus = "local" | "created";
+// `creating`: la creación se intentó y la fila puede existir en el servidor.
+export type LocalDraftStatus = "local" | "creating" | "created";
 
 export type LocalDraft = {
   userId: string;
@@ -57,7 +58,7 @@ const storedDraftSchema = z
     parentId: parentIdSchema,
     title: titleSchema,
     seedYdoc: seedSchema,
-    status: z.enum(["local", "created"]),
+    status: z.enum(["local", "creating", "created"]),
   })
   .strict();
 
@@ -181,7 +182,7 @@ export async function updateLocalDraftTitle(
         try {
           const draft = parseStoredDraft(request.result);
           if (!draft) throw new Error("Local draft not found");
-          if (draft.status !== "local") {
+          if (draft.status === "created") {
             throw new Error("Local draft is already created");
           }
           updated = { ...draft, title: parsedTitle };
@@ -193,6 +194,45 @@ export async function updateLocalDraftTitle(
       transaction.oncomplete = () => {
         if (updated) resolve(updated);
       };
+      transaction.onerror = () => reject(localDraftTransactionError(transaction));
+      transaction.onabort = () => reject(localDraftTransactionError(transaction));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+// Un borrador `created` se devuelve sin cambios: ese estado es definitivo.
+export async function setLocalDraftCreationState(
+  userId: string,
+  draftId: string,
+  status: "local" | "creating",
+): Promise<LocalDraft | null> {
+  const parsedUserId = userIdSchema.parse(userId);
+  const parsedDraftId = draftIdSchema.parse(draftId);
+  const database = await openLocalDraftDatabase(parsedUserId);
+
+  try {
+    return await new Promise<LocalDraft | null>((resolve, reject) => {
+      const transaction = database.transaction(LOCAL_DRAFTS_STORE, "readwrite");
+      const store = transaction.objectStore(LOCAL_DRAFTS_STORE);
+      const request = store.get(parsedDraftId);
+      let result: LocalDraft | null = null;
+      request.onsuccess = () => {
+        try {
+          const draft = parseStoredDraft(request.result);
+          if (!draft) return;
+          if (draft.status === "created") {
+            result = draft;
+            return;
+          }
+          result = { ...draft, status };
+          store.put(result);
+        } catch (error) {
+          reject(error);
+        }
+      };
+      transaction.oncomplete = () => resolve(result);
       transaction.onerror = () => reject(localDraftTransactionError(transaction));
       transaction.onabort = () => reject(localDraftTransactionError(transaction));
     });

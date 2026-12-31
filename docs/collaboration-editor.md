@@ -65,7 +65,7 @@ presencia o navegación relacionada con el editor. Ver también
 ## Borradores locales
 
 - Los metadatos de un borrador se guardan en IndexedDB por usuario: UUID,
-  padre, título, estado (`local` o `created`) y la semilla Yjs original como
+  padre, título, estado (`local`, `creating` o `created`) y la semilla Yjs original como
   bytes inmutables. El documento editable sigue usando la persistencia normal
   de la entry, con el UUID como identificador; no se migra su formato.
 - La semilla no se actualiza cuando el usuario edita el documento. Los
@@ -84,6 +84,9 @@ presencia o navegación relacionada con el editor. Ver también
   borradores locales. El estado `created` se confirma con el título esperado:
   si el título local cambió durante la petición, se aplica el nuevo antes de
   marcar.
+- Antes de llamar a `createDraftEntry` el borrador pasa a `creating`: la fila
+  puede existir aunque se pierda la respuesta. Solo vuelve a `local` si el
+  servidor responde con `rowAbsent`; el título sigue siendo editable.
 - El descarte local solo se permite con estado `local`. Descarte y
   materialización comparten una reserva exclusiva por borrador que se registra
   antes del primer await y se mantiene durante toda la operación: el descarte

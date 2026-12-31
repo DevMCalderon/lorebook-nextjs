@@ -15,14 +15,27 @@ import {
 async function discardDraft(userId: string, draftId: string): Promise<void> {
   const draft = await getLocalDraft(userId, draftId);
   if (!draft) return;
-  if (draft.status !== "local") {
+  if (draft.status === "creating") {
+    throw new NonRetryableSaveError(
+      "The entry may already exist on the server. Finish creating it before discarding it.",
+    );
+  }
+  if (draft.status === "created") {
     throw new NonRetryableSaveError(
       "A created entry must be deleted from the server, not discarded locally.",
     );
   }
 
   const deleted = await deleteLocalDraft(userId, draftId);
-  if (!deleted) return;
+  if (!deleted) {
+    // Otra pestaña pudo cambiar el estado entre la lectura y el borrado.
+    if (await getLocalDraft(userId, draftId)) {
+      throw new NonRetryableSaveError(
+        "The local draft changed and could not be discarded.",
+      );
+    }
+    return;
+  }
 
   try {
     await deleteLocalEntryPersistence(draftId);

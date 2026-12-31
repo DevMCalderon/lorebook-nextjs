@@ -35,6 +35,10 @@ agentes y revisores para evitar falsos positivos.
   reintento con la respuesta perdida recupera la fila idempotente. Una vez
   `created`, no se vuelve a llamar a `createDraftEntry` porque el documento del
   servidor pudo cambiar.
+- **Intento de creación durable** (PR #23): un estado local no demuestra que
+  no haya fila en el servidor si la respuesta pudo perderse. Se registra
+  `creating` antes de la llamada y solo una confirmación explícita del servidor
+  (`rowAbsent`) permite volver a descartar.
 - **Reserva exclusiva entre descarte y materialización** (PR #23):
   comprobar una condición antes de un await no impide que la otra operación
   empiece durante la espera (p. ej. la apertura de IndexedDB). Descarte y

@@ -6,6 +6,7 @@ import { NonRetryableSaveError } from "@/lib/save-errors";
 const mocks = vi.hoisted(() => ({
   getLocalDraft: vi.fn(),
   markLocalDraftCreated: vi.fn(),
+  setLocalDraftCreationState: vi.fn(),
   createDraftEntry: vi.fn(),
   updateEntryTitle: vi.fn(),
 }));
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/local-drafts", () => ({
   getLocalDraft: mocks.getLocalDraft,
   markLocalDraftCreated: mocks.markLocalDraftCreated,
+  setLocalDraftCreationState: mocks.setLocalDraftCreationState,
 }));
 
 vi.mock("@/app/entries/actions/entry-creation-actions", () => ({
@@ -80,12 +82,22 @@ beforeEach(() => {
       return created;
     },
   );
+  mocks.setLocalDraftCreationState.mockImplementation(
+    async (userId: string, id: string, status: "local" | "creating") => {
+      const draft = drafts.get(key(userId, id));
+      if (!draft) return null;
+      if (draft.status === "created") return draft;
+      const updated = { ...draft, status };
+      drafts.set(key(userId, id), updated);
+      return updated;
+    },
+  );
   mocks.createDraftEntry.mockResolvedValue(entryResult(draftId));
   mocks.updateEntryTitle.mockResolvedValue({ ok: true });
 });
 
 describe("materializeLocalDraft", () => {
-  it("deja el borrador local tras un fallo y lo reintenta con la misma semilla", async () => {
+  it("deja el borrador pendiente tras un fallo y lo reintenta con la misma semilla", async () => {
     addDraft({ id: draftId, title: "Initial" });
     mocks.createDraftEntry
       .mockRejectedValueOnce(new Error("network down"))
@@ -94,7 +106,7 @@ describe("materializeLocalDraft", () => {
     await expect(materializeLocalDraft(user, draftId)).rejects.toThrow(
       "network down",
     );
-    expect(drafts.get(key(user, draftId))?.status).toBe("local");
+    expect(drafts.get(key(user, draftId))?.status).toBe("creating");
     expect(mocks.updateEntryTitle).not.toHaveBeenCalled();
 
     drafts.set(key(user, draftId), {
@@ -162,7 +174,7 @@ describe("materializeLocalDraft", () => {
       NonRetryableSaveError,
     );
     expect(mocks.updateEntryTitle).not.toHaveBeenCalled();
-    expect(drafts.get(key(user, draftId))?.status).toBe("local");
+    expect(drafts.get(key(user, draftId))?.status).toBe("creating");
     expect(Array.from(drafts.get(key(user, draftId))!.seedYdoc)).toEqual([
       1, 2, 3,
     ]);
@@ -177,7 +189,7 @@ describe("materializeLocalDraft", () => {
     await expect(materializeLocalDraft(user, draftId)).rejects.toThrow(
       "title response lost",
     );
-    expect(drafts.get(key(user, draftId))?.status).toBe("local");
+    expect(drafts.get(key(user, draftId))?.status).toBe("creating");
 
     const created = await materializeLocalDraft(user, draftId);
 

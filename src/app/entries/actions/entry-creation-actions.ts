@@ -59,7 +59,8 @@ export type CreatedEntryMetadata = {
 
 export type CreateDraftEntryResult =
   | { ok: true; entry: CreatedEntryMetadata }
-  | { ok: false; error: string };
+  // rowAbsent confirma que este intento no dejó ninguna fila con ese UUID.
+  | { ok: false; error: string; rowAbsent?: true };
 
 type DraftCreationOutcome = {
   result: CreateDraftEntryResult;
@@ -168,14 +169,14 @@ export async function createDraftEntry(
   const userId = await requireUserId();
   const parsedInput = createDraftEntrySchema.safeParse(input);
   if (!parsedInput.success) {
-    return { ok: false, error: INVALID_DRAFT_ERROR };
+    return { ok: false, error: INVALID_DRAFT_ERROR, rowAbsent: true };
   }
 
   const entryId = parsedInput.data.entryId;
   const parentId = parsedInput.data.parentId ?? null;
   const parsedSeed = parseSeedDocument(parsedInput.data.seedYdoc);
   if (!parsedSeed.ok) {
-    return { ok: false, error: parsedSeed.error };
+    return { ok: false, error: parsedSeed.error, rowAbsent: true };
   }
 
   try {
@@ -205,7 +206,11 @@ export async function createDraftEntry(
           });
           if (!parent) {
             return {
-              result: { ok: false, error: PARENT_NOT_FOUND_ERROR },
+              result: {
+                ok: false,
+                error: PARENT_NOT_FOUND_ERROR,
+                rowAbsent: true,
+              },
               created: false,
             };
           }

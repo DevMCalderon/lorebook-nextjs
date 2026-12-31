@@ -6,6 +6,7 @@ import {
   getLocalDraft,
   listLocalDrafts,
   markLocalDraftCreated,
+  setLocalDraftCreationState,
   updateLocalDraftTitle,
 } from "./local-drafts";
 
@@ -79,6 +80,27 @@ describe("local drafts", () => {
     ).rejects.toThrow("already created");
     expect(await deleteLocalDraft(userA, draft.id)).toBeNull();
     expect((await getLocalDraft(userA, draft.id))?.status).toBe("created");
+  });
+
+  it("protege el borrador mientras se crea y permite editar su título", async () => {
+    const draft = await createLocalDraft(userA, { seedYdoc: seed });
+
+    expect(await setLocalDraftCreationState(userB, draft.id, "creating")).toBeNull();
+    await setLocalDraftCreationState(userA, draft.id, "creating");
+    expect(await deleteLocalDraft(userA, draft.id)).toBeNull();
+    await updateLocalDraftTitle(userA, draft.id, "Pending");
+    expect(await getLocalDraft(userA, draft.id)).toMatchObject({
+      title: "Pending",
+      status: "creating",
+    });
+
+    await setLocalDraftCreationState(userA, draft.id, "local");
+    expect((await getLocalDraft(userA, draft.id))?.status).toBe("local");
+
+    await markLocalDraftCreated(userA, draft.id, "Pending");
+    expect(
+      await setLocalDraftCreationState(userA, draft.id, "local"),
+    ).toMatchObject({ status: "created" });
   });
 
   it("elimina el borrador solo del usuario que lo posee", async () => {
