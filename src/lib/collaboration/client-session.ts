@@ -1060,6 +1060,12 @@ export class EntryCollaborationClient {
             "Local changes are still loading. Please try again.",
           );
         }
+        if (
+          this.persistence === null &&
+          (this.dirty || this.seedBlocks !== null)
+        ) {
+          throw new Error("Could not save local changes. Please try again.");
+        }
         if (!this.stopped) {
           this.dispose();
         }

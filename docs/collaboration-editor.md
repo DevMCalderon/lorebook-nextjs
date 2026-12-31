@@ -58,3 +58,6 @@ presencia o navegación relacionada con el editor. Ver también
   desde una instantánea ya confirmada por el servidor. El primer envío debe ser
   el delta contra esa base, no una semilla completa; la base incluye vector de
   estado y borrados, no solo el vector.
+- Si una sesión solo local tiene cambios en memoria y no hay persistencia
+  disponible, `release()` debe rechazar de forma reintentable y conservar la
+  sesión; nunca descartar cambios sin una copia durable.

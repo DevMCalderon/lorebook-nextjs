@@ -707,6 +707,75 @@ describe("EntryCollaborationClient", () => {
     expect(fakePersistence.state.destroyed).toBeGreaterThan(0);
   });
 
+  it("conserva una sesión local sin IndexedDB si tiene cambios pendientes", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("indexedDB", undefined);
+    vi.stubGlobal("fetch", fetchMock);
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.startLocal();
+      const doc = client.getBundle().doc;
+      doc.getMap("scratch").set("edit", "local");
+      await expect(client.release()).rejects.toThrow(
+        "Could not save local changes. Please try again.",
+      );
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(doc.getMap("scratch").get("edit")).toBe("local");
+      expect(client.hasPendingSyncWork()).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("conserva una sesión local si IndexedDB falla al abrir con cambios", async () => {
+    installFakeIndexedDb();
+    fakePersistence.state.openRejects = true;
+    fakePersistence.state.syncResolves = false;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    try {
+      await client.startLocal();
+      const doc = client.getBundle().doc;
+      doc.getMap("scratch").set("edit", "local");
+      await expect(client.release()).rejects.toThrow(
+        "Could not save local changes. Please try again.",
+      );
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(doc.getMap("scratch").get("edit")).toBe("local");
+      expect(client.hasPendingSyncWork()).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("libera una sesión local sin IndexedDB si no hay cambios", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("indexedDB", undefined);
+    vi.stubGlobal("fetch", fetchMock);
+    const seeded = seedEntryDocument([paragraph("Hola")]);
+    const client = createClient({
+      initialYdoc: seeded.ydoc,
+      initialContent: [],
+    });
+
+    await client.startLocal();
+    await expect(client.release()).resolves.toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("no marca pendientes los cambios del servidor aunque el ACK almacenado sea antiguo", async () => {
     installFakeIndexedDb();
     const seeded = seedEntryDocument([paragraph("Hola")]);
