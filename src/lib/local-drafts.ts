@@ -22,6 +22,9 @@ export type LocalDraft = {
   title: string;
   seedYdoc: Uint8Array;
   status: LocalDraftStatus;
+  // Último intento que pasó el borrador a `creating`; solo el vigente puede
+  // devolver el borrador a `local`.
+  creationAttempt?: number;
 };
 
 type CreateLocalDraftInput = {
@@ -59,6 +62,7 @@ const storedDraftSchema = z
     title: titleSchema,
     seedYdoc: seedSchema,
     status: z.enum(["local", "creating", "created"]),
+    creationAttempt: z.number().int().min(1).optional(),
   })
   .strict();
 
@@ -203,10 +207,14 @@ export async function updateLocalDraftTitle(
 }
 
 // Un borrador `created` se devuelve sin cambios: ese estado es definitivo.
+// Al pasar a `creating` se incrementa el contador dentro de la transacción,
+// así dos reclamaciones nunca comparten número. Para volver a `local`, `attempt`
+// debe coincidir con el último guardado; si no, se devuelve el borrador tal cual.
 export async function setLocalDraftCreationState(
   userId: string,
   draftId: string,
   status: "local" | "creating",
+  attempt?: number,
 ): Promise<LocalDraft | null> {
   const parsedUserId = userIdSchema.parse(userId);
   const parsedDraftId = draftIdSchema.parse(draftId);
@@ -226,7 +234,19 @@ export async function setLocalDraftCreationState(
             result = draft;
             return;
           }
-          result = { ...draft, status };
+          if (status === "local") {
+            if (attempt === undefined || draft.creationAttempt !== attempt) {
+              result = draft;
+              return;
+            }
+            result = { ...draft, status };
+          } else {
+            result = {
+              ...draft,
+              status,
+              creationAttempt: (draft.creationAttempt ?? 0) + 1,
+            };
+          }
           store.put(result);
         } catch (error) {
           reject(error);

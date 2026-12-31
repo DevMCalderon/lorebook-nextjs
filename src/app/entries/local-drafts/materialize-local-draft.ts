@@ -83,12 +83,19 @@ async function materializeDraft(
   userId: string,
   draftId: string,
 ): Promise<LocalDraft> {
-  // Se marca antes de llamar: si se pierde la respuesta, no se podrá descartar.
-  let draft = await setLocalDraftCreationState(userId, draftId, "creating");
+  // Reclamar el borrador antes de llamar: si se pierde la respuesta, no se podrá
+  // descartar mientras este intento siga siendo el vigente.
+  let draft = await getLocalDraft(userId, draftId);
   if (!draft) {
     throw new NonRetryableSaveError("Local draft not found.");
   }
   if (draft.status === "created") return draft;
+  const claimed = await setLocalDraftCreationState(userId, draftId, "creating");
+  if (!claimed) {
+    throw new NonRetryableSaveError("Local draft not found.");
+  }
+  if (claimed.status === "created") return claimed;
+  draft = claimed;
 
   const result = await createDraftEntry({
     entryId: draft.id,
@@ -97,7 +104,13 @@ async function materializeDraft(
   });
   if (!result.ok) {
     if (result.rowAbsent) {
-      await setLocalDraftCreationState(userId, draft.id, "local");
+      // Solo revierte si este intento sigue vigente; otra pestaña pudo reclamar.
+      await setLocalDraftCreationState(
+        userId,
+        draft.id,
+        "local",
+        draft.creationAttempt,
+      );
     }
     throw new NonRetryableSaveError(result.error);
   }

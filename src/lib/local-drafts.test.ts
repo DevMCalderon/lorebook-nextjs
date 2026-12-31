@@ -94,13 +94,35 @@ describe("local drafts", () => {
       status: "creating",
     });
 
-    await setLocalDraftCreationState(userA, draft.id, "local");
+    await setLocalDraftCreationState(userA, draft.id, "local", 1);
     expect((await getLocalDraft(userA, draft.id))?.status).toBe("local");
 
     await markLocalDraftCreated(userA, draft.id, "Pending");
     expect(
-      await setLocalDraftCreationState(userA, draft.id, "local"),
+      await setLocalDraftCreationState(userA, draft.id, "local", 1),
     ).toMatchObject({ status: "created" });
+  });
+
+  it("un intento solo vuelve a local si sigue vigente", async () => {
+    const draft = await createLocalDraft(userA, { seedYdoc: seed });
+
+    // Dos reclamaciones seguidas reciben números distintos.
+    const first = await setLocalDraftCreationState(userA, draft.id, "creating");
+    expect(first).toMatchObject({ status: "creating", creationAttempt: 1 });
+    expect(
+      await setLocalDraftCreationState(userA, draft.id, "creating"),
+    ).toMatchObject({ creationAttempt: 2 });
+
+    // El intento 1 ya no puede revertir; el 2 sí.
+    expect(
+      await setLocalDraftCreationState(userA, draft.id, "local", 1),
+    ).toMatchObject({ status: "creating", creationAttempt: 2 });
+    expect(
+      await setLocalDraftCreationState(userA, draft.id, "local", undefined),
+    ).toMatchObject({ status: "creating", creationAttempt: 2 });
+    expect(
+      await setLocalDraftCreationState(userA, draft.id, "local", 2),
+    ).toMatchObject({ status: "local" });
   });
 
   it("elimina el borrador solo del usuario que lo posee", async () => {

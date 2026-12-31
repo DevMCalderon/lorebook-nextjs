@@ -39,6 +39,7 @@ const draftId = "11111111-1111-4111-8111-111111111111";
 const seedYdoc = new Uint8Array([1, 2, 3]);
 const drafts = new Map<string, LocalDraft>();
 const serverRows = new Map<string, string>();
+const parents = new Set<string>();
 
 function key(userId: string, id: string) {
   return `${userId}:${id}`;
@@ -60,6 +61,7 @@ function addDraft() {
 beforeEach(() => {
   drafts.clear();
   serverRows.clear();
+  parents.clear();
   mocks.getLocalDraft.mockImplementation(
     async (userId: string, id: string) => drafts.get(key(userId, id)) ?? null,
   );
@@ -83,17 +85,36 @@ beforeEach(() => {
     },
   );
   mocks.setLocalDraftCreationState.mockImplementation(
-    async (userId: string, id: string, status: "local" | "creating") => {
+    async (userId: string, id: string, status: "local" | "creating", attempt?: number) => {
       const draft = drafts.get(key(userId, id));
       if (!draft) return null;
       if (draft.status === "created") return draft;
-      const updated = { ...draft, status };
-      drafts.set(key(userId, id), updated);
-      return updated;
+      if (status === "local") {
+        if (attempt === undefined || draft.creationAttempt !== attempt) {
+          return draft;
+        }
+        const reverted = { ...draft, status };
+        drafts.set(key(userId, id), reverted);
+        return reverted;
+      }
+      const claimed = {
+        ...draft,
+        status,
+        creationAttempt: (draft.creationAttempt ?? 0) + 1,
+      };
+      drafts.set(key(userId, id), claimed);
+      return claimed;
     },
   );
   mocks.createDraftEntry.mockImplementation(
-    async (input: { entryId: string; seedYdoc: string }) => {
+    async (input: { entryId: string; seedYdoc: string; parentId: string | null }) => {
+      if (input.parentId !== null && !parents.has(input.parentId)) {
+        return {
+          ok: false as const,
+          error: "Parent entry not found.",
+          rowAbsent: true as const,
+        };
+      }
       serverRows.set(input.entryId, input.seedYdoc);
       return {
         ok: true as const,
@@ -108,8 +129,17 @@ beforeEach(() => {
       };
     },
   );
+  mocks.setLocalDraftCreationState.mockClear();
   mocks.updateEntryTitle.mockResolvedValue({ ok: true });
   mocks.deleteLocalEntryPersistence.mockResolvedValue(undefined);
+  mocks.deleteLocalDraft.mockImplementation(
+    async (userId: string, id: string) => {
+      const draft = drafts.get(key(userId, id));
+      if (!draft || draft.status !== "local") return null;
+      drafts.delete(key(userId, id));
+      return draft;
+    },
+  );
 });
 
 describe("descarte y materialización del mismo borrador", () => {
@@ -243,5 +273,102 @@ describe("descarte y materialización del mismo borrador", () => {
       "may already exist",
     );
     expect(drafts.get(key(user, draftId))?.status).toBe("creating");
+  });
+
+  it("no permite descartar si otra pestaña crea la fila mientras este intento recibe rowAbsent", async () => {
+    addDraft();
+    const realCreate = mocks.createDraftEntry.getMockImplementation()!;
+    mocks.createDraftEntry.mockImplementationOnce(async () => {
+      // Otra pestaña reclama el borrador y crea la fila mientras este intento
+      // espera; luego este intento recibe rowAbsent por un padre aún ausente.
+      await mocks.setLocalDraftCreationState(user, draftId, "creating");
+      serverRows.set(draftId, "other-tab");
+      return {
+        ok: false as const,
+        error: "Parent entry not found.",
+        rowAbsent: true as const,
+      };
+    });
+
+    await expect(materializeLocalDraft(user, draftId)).rejects.toThrow(
+      "Parent entry not found.",
+    );
+    mocks.createDraftEntry.mockImplementation(realCreate);
+
+    expect(serverRows.size).toBe(1);
+    expect(drafts.get(key(user, draftId))).toMatchObject({
+      status: "creating",
+      creationAttempt: 2,
+    });
+    await expect(discardLocalDraft(user, draftId)).rejects.toThrow(
+      "may already exist",
+    );
+  });
+
+  it("dos reclamaciones desde el mismo estado reciben números distintos", async () => {
+    addDraft();
+
+    // Ambas pestañas leen creationAttempt undefined antes de reclamar.
+    expect(drafts.get(key(user, draftId))?.creationAttempt).toBeUndefined();
+    const first = await mocks.setLocalDraftCreationState(user, draftId, "creating");
+    const second = await mocks.setLocalDraftCreationState(user, draftId, "creating");
+
+    expect(first).toMatchObject({ creationAttempt: 1 });
+    expect(second).toMatchObject({ creationAttempt: 2 });
+    // La pestaña que perdió el turno no puede revertir el intento vigente.
+    expect(
+      await mocks.setLocalDraftCreationState(user, draftId, "local", 1),
+    ).toMatchObject({ status: "creating", creationAttempt: 2 });
+    expect(drafts.get(key(user, draftId))).toMatchObject({
+      status: "creating",
+      creationAttempt: 2,
+    });
+  });
+
+  it("la fila creada por otra pestaña impide descartar aunque este intento reciba rowAbsent", async () => {
+    addDraft();
+    // Otra pestaña no comparte la reserva en memoria: solo el estado guardado.
+    let reversion: LocalDraft | null | undefined;
+    const realSetState = mocks.setLocalDraftCreationState.getMockImplementation()!;
+    mocks.setLocalDraftCreationState.mockImplementation(
+      async (
+        userId: string,
+        id: string,
+        status: "local" | "creating",
+        attempt?: number,
+      ) => {
+        const result = await realSetState(userId, id, status, attempt);
+        if (status === "local" && attempt === 1) {
+          reversion = drafts.get(key(userId, id)) ?? null;
+        }
+        return result;
+      },
+    );
+    mocks.createDraftEntry.mockImplementationOnce(async () => {
+      // Otra pestaña reclamó el borrador y creó la fila; este intento la
+      // reenvía y recibe rowAbsent por un padre aún ausente.
+      await mocks.setLocalDraftCreationState(user, draftId, "creating");
+      serverRows.set(draftId, "other-tab");
+      return {
+        ok: false as const,
+        error: "Parent entry not found.",
+        rowAbsent: true as const,
+      };
+    });
+
+    await expect(materializeLocalDraft(user, draftId)).rejects.toThrow(
+      "Parent entry not found.",
+    );
+
+    expect(serverRows.size).toBe(1);
+    // El intento 1 no pudo revertir el intento 2 que otra pestaña reclamó.
+    expect(reversion).toMatchObject({ status: "creating", creationAttempt: 2 });
+    expect(drafts.get(key(user, draftId))).toMatchObject({
+      status: "creating",
+      creationAttempt: 2,
+    });
+    await expect(discardLocalDraft(user, draftId)).rejects.toThrow(
+      "may already exist",
+    );
   });
 });

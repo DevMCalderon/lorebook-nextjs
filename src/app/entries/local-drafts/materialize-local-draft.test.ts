@@ -83,13 +83,25 @@ beforeEach(() => {
     },
   );
   mocks.setLocalDraftCreationState.mockImplementation(
-    async (userId: string, id: string, status: "local" | "creating") => {
+    async (userId: string, id: string, status: "local" | "creating", attempt?: number) => {
       const draft = drafts.get(key(userId, id));
       if (!draft) return null;
       if (draft.status === "created") return draft;
-      const updated = { ...draft, status };
-      drafts.set(key(userId, id), updated);
-      return updated;
+      if (status === "local") {
+        if (attempt === undefined || draft.creationAttempt !== attempt) {
+          return draft;
+        }
+        const reverted = { ...draft, status };
+        drafts.set(key(userId, id), reverted);
+        return reverted;
+      }
+      const claimed = {
+        ...draft,
+        status,
+        creationAttempt: (draft.creationAttempt ?? 0) + 1,
+      };
+      drafts.set(key(userId, id), claimed);
+      return claimed;
     },
   );
   mocks.createDraftEntry.mockResolvedValue(entryResult(draftId));
