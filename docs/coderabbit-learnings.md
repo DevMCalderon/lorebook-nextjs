@@ -35,6 +35,14 @@ agentes y revisores para evitar falsos positivos.
   reintento con la respuesta perdida recupera la fila idempotente. Una vez
   `created`, no se vuelve a llamar a `createDraftEntry` porque el documento del
   servidor pudo cambiar.
+- **Reserva exclusiva entre descarte y materialización** (PR #23):
+  comprobar una condición antes de un await no impide que la otra operación
+  empiece durante la espera (p. ej. la apertura de IndexedDB). Descarte y
+  materialización deben registrar una reserva exclusiva por borrador de forma
+  síncrona antes del primer await y mantenerla hasta terminar; repetir la
+  comprobación antes de borrar deja otra ventana. La materialización que
+  encuentra un descarte en curso espera su término y decide después con el
+  almacenamiento fresco, nunca se solapa con él.
 
 ### `client-session.ts`
 

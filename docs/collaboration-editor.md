@@ -84,7 +84,12 @@ presencia o navegación relacionada con el editor. Ver también
   borradores locales. El estado `created` se confirma con el título esperado:
   si el título local cambió durante la petición, se aplica el nuevo antes de
   marcar.
-- El descarte local solo se permite con estado `local` y sin materialización
-  en curso. Primero se borran los metadatos —punto de confirmación— y después
-  las bases Yjs y claves auxiliares del UUID; si la limpieza queda bloqueada
-  por otra pestaña, el borrador ya no puede reaparecer y el fallo se informa.
+- El descarte local solo se permite con estado `local`. Descarte y
+  materialización comparten una reserva exclusiva por borrador que se registra
+  antes del primer await y se mantiene durante toda la operación: el descarte
+  rechaza si hay una materialización en curso, y la materialización espera al
+  descarte en curso y luego decide con el almacenamiento fresco (falla con
+  "Local draft not found" si el borrador ya se descartó). Primero se borran los
+  metadatos —punto de confirmación— y después las bases Yjs y claves auxiliares
+  del UUID; si la limpieza queda bloqueada por otra pestaña, el borrador ya no
+  puede reaparecer y el fallo se informa.

@@ -14,7 +14,35 @@ import { NonRetryableSaveError } from "@/lib/save-errors";
 
 const DEFAULT_SERVER_TITLE = "Untitled";
 
-const inFlight = new Map<string, Promise<LocalDraft>>();
+// Reserva exclusiva por borrador: descarte y materialización no pueden
+// solaparse, así que ambos registran su operación antes del primer await.
+type LocalDraftOperation =
+  | { kind: "materialize"; promise: Promise<LocalDraft> }
+  | { kind: "discard"; promise: Promise<void> };
+
+const operations = new Map<string, LocalDraftOperation>();
+
+export function getLocalDraftOperation(
+  userId: string,
+  draftId: string,
+): LocalDraftOperation | undefined {
+  return operations.get(inFlightKey(userId, draftId));
+}
+
+export function startLocalDraftDiscard(
+  userId: string,
+  draftId: string,
+  discard: () => Promise<void>,
+): Promise<void> {
+  const key = inFlightKey(userId, draftId);
+  const task = discard().finally(() => {
+    if (operations.get(key)?.promise === task) {
+      operations.delete(key);
+    }
+  });
+  operations.set(key, { kind: "discard", promise: task });
+  return task;
+}
 
 function inFlightKey(userId: string, draftId: string): string {
   return `${userId}\u0000${draftId}`;
@@ -97,23 +125,22 @@ function materializeSingleDraft(
   draftId: string,
 ): Promise<LocalDraft> {
   const key = inFlightKey(userId, draftId);
-  const existing = inFlight.get(key);
-  if (existing) return existing;
+  const existing = operations.get(key);
+  if (existing?.kind === "materialize") return existing.promise;
+  if (existing) {
+    // El resultado de la otra operación no decide la nuestra: al terminar se
+    // relee el almacenamiento para decidir con datos frescos.
+    const retry = () => materializeSingleDraft(userId, draftId);
+    return existing.promise.then(retry, retry);
+  }
 
   const task = materializeDraft(userId, draftId).finally(() => {
-    if (inFlight.get(key) === task) {
-      inFlight.delete(key);
+    if (operations.get(key)?.promise === task) {
+      operations.delete(key);
     }
   });
-  inFlight.set(key, task);
+  operations.set(key, { kind: "materialize", promise: task });
   return task;
-}
-
-export function isLocalDraftMaterializing(
-  userId: string,
-  draftId: string,
-): boolean {
-  return inFlight.has(inFlightKey(userId, draftId));
 }
 
 async function runMaterialization(
@@ -139,14 +166,18 @@ export function materializeLocalDraft(
   draftId: string,
 ): Promise<LocalDraft> {
   const key = inFlightKey(userId, draftId);
-  const existing = inFlight.get(key);
-  if (existing) return existing;
+  const existing = operations.get(key);
+  if (existing?.kind === "materialize") return existing.promise;
+  if (existing) {
+    const retry = () => materializeLocalDraft(userId, draftId);
+    return existing.promise.then(retry, retry);
+  }
 
   const task = runMaterialization(userId, draftId).finally(() => {
-    if (inFlight.get(key) === task) {
-      inFlight.delete(key);
+    if (operations.get(key)?.promise === task) {
+      operations.delete(key);
     }
   });
-  inFlight.set(key, task);
+  operations.set(key, { kind: "materialize", promise: task });
   return task;
 }

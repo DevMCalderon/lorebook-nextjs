@@ -5,7 +5,8 @@ const mocks = vi.hoisted(() => ({
   getLocalDraft: vi.fn(),
   deleteLocalDraft: vi.fn(),
   deleteLocalEntryPersistence: vi.fn(),
-  isLocalDraftMaterializing: vi.fn(),
+  getLocalDraftOperation: vi.fn(),
+  startLocalDraftDiscard: vi.fn(),
 }));
 
 vi.mock("@/lib/local-drafts", () => ({
@@ -18,7 +19,8 @@ vi.mock("@/lib/collaboration/client-session", () => ({
 }));
 
 vi.mock("./materialize-local-draft", () => ({
-  isLocalDraftMaterializing: mocks.isLocalDraftMaterializing,
+  getLocalDraftOperation: mocks.getLocalDraftOperation,
+  startLocalDraftDiscard: mocks.startLocalDraftDiscard,
 }));
 
 import { discardLocalDraft } from "./discard-local-draft";
@@ -38,7 +40,10 @@ beforeEach(() => {
   mocks.getLocalDraft.mockReset().mockResolvedValue(draft);
   mocks.deleteLocalDraft.mockReset().mockResolvedValue(draft);
   mocks.deleteLocalEntryPersistence.mockReset().mockResolvedValue(undefined);
-  mocks.isLocalDraftMaterializing.mockReset().mockReturnValue(false);
+  mocks.getLocalDraftOperation.mockReset().mockReturnValue(undefined);
+  mocks.startLocalDraftDiscard
+    .mockReset()
+    .mockImplementation((_userId, _draftId, discard) => discard());
 });
 
 describe("discardLocalDraft", () => {
@@ -54,13 +59,34 @@ describe("discardLocalDraft", () => {
   });
 
   it("rechaza el descarte mientras el borrador se está materializando", async () => {
-    mocks.isLocalDraftMaterializing.mockReturnValue(true);
+    mocks.getLocalDraftOperation.mockReturnValue({
+      kind: "materialize",
+      promise: Promise.resolve(draft),
+    });
 
     await expect(discardLocalDraft(user, draftId)).rejects.toThrow(
       "being created",
     );
     expect(mocks.getLocalDraft).not.toHaveBeenCalled();
     expect(mocks.deleteLocalDraft).not.toHaveBeenCalled();
+  });
+
+  it("espera a un descarte en curso y reintenta sin solaparse", async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    mocks.getLocalDraftOperation
+      .mockReturnValueOnce({ kind: "discard", promise: gate })
+      .mockReturnValue(undefined);
+
+    const task = discardLocalDraft(user, draftId);
+    expect(mocks.getLocalDraft).not.toHaveBeenCalled();
+    expect(mocks.deleteLocalDraft).not.toHaveBeenCalled();
+
+    finish();
+    await task;
+    expect(mocks.deleteLocalDraft).toHaveBeenCalledWith(user, draftId);
   });
 
   it("no descarta localmente una fila que ya existe en el servidor", async () => {
