@@ -89,18 +89,25 @@ beforeEach(() => {
       const draft = drafts.get(key(userId, id));
       if (!draft) return null;
       if (draft.status === "created") return draft;
+      const open =
+        draft.openAttempts ?? (draft.status === "creating" ? [0] : []);
       if (status === "local") {
-        if (attempt === undefined || draft.creationAttempt !== attempt) {
-          return draft;
-        }
-        const reverted = { ...draft, status };
+        if (attempt === undefined || !open.includes(attempt)) return draft;
+        const remaining = open.filter((value) => value !== attempt);
+        const reverted = {
+          ...draft,
+          status: remaining.length === 0 ? ("local" as const) : ("creating" as const),
+          openAttempts: remaining,
+        };
         drafts.set(key(userId, id), reverted);
         return reverted;
       }
+      const next = (draft.creationAttempt ?? 0) + 1;
       const claimed = {
         ...draft,
         status,
-        creationAttempt: (draft.creationAttempt ?? 0) + 1,
+        creationAttempt: next,
+        openAttempts: [...open, next],
       };
       drafts.set(key(userId, id), claimed);
       return claimed;
@@ -303,6 +310,31 @@ describe("descarte y materialización del mismo borrador", () => {
     await expect(discardLocalDraft(user, draftId)).rejects.toThrow(
       "may already exist",
     );
+  });
+
+  it("no permite descartar si otro intento sigue abierto aunque el último reciba rowAbsent", async () => {
+    addDraft();
+
+    // A reclama el intento 1 y espera; B reclama el 2 y recibe rowAbsent.
+    const a = await mocks.setLocalDraftCreationState(user, draftId, "creating");
+    const b = await mocks.setLocalDraftCreationState(user, draftId, "creating");
+    await mocks.setLocalDraftCreationState(user, draftId, "local", b.creationAttempt);
+
+    // El padre aparece y A crea la fila antes de marcar created.
+    serverRows.set(draftId, "row-from-a");
+    expect(drafts.get(key(user, draftId))).toMatchObject({
+      status: "creating",
+      openAttempts: [a.creationAttempt],
+    });
+    await expect(discardLocalDraft(user, draftId)).rejects.toThrow(
+      "may already exist",
+    );
+
+    await mocks.markLocalDraftCreated(user, draftId, "Idea");
+    await expect(discardLocalDraft(user, draftId)).rejects.toThrow(
+      "created entry",
+    );
+    expect(serverRows.size).toBe(1);
   });
 
   it("dos reclamaciones desde el mismo estado reciben números distintos", async () => {

@@ -38,9 +38,10 @@ agentes y revisores para evitar falsos positivos.
 - **Intento de creación durable** (PR #23): un estado local no demuestra que
   no haya fila en el servidor si la respuesta pudo perderse. Se registra
   `creating` antes de la llamada y solo una confirmación explícita del servidor
-  (`rowAbsent`) permite volver a descartar. Esa vuelta a `local` exige que el
-  intento siga siendo el último registrado, dentro de la misma transacción:
-  otra pestaña pudo reclamar el borrador y crear la fila durante la espera.
+  (`rowAbsent`) permite volver a descartar. Esa vuelta a `local` exige que no
+  quede ningún intento abierto, comprobado y escrito en la misma transacción:
+  otra pestaña pudo reclamar el borrador y crear la fila durante la espera, o
+  el último intento pudo liberarse mientras un intento anterior seguía activo.
 - **Reserva exclusiva entre descarte y materialización** (PR #23):
   comprobar una condición antes de un await no impide que la otra operación
   empiece durante la espera (p. ej. la apertura de IndexedDB). Descarte y

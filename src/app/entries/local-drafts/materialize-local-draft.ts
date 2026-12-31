@@ -83,8 +83,8 @@ async function materializeDraft(
   userId: string,
   draftId: string,
 ): Promise<LocalDraft> {
-  // Reclamar el borrador antes de llamar: si se pierde la respuesta, no se podrá
-  // descartar mientras este intento siga siendo el vigente.
+  // Reclamar el borrador antes de llamar: si se pierde la respuesta, su intento
+  // queda abierto y no se podrá descartar aunque otro se resuelva.
   let draft = await getLocalDraft(userId, draftId);
   if (!draft) {
     throw new NonRetryableSaveError("Local draft not found.");
@@ -104,7 +104,8 @@ async function materializeDraft(
   });
   if (!result.ok) {
     if (result.rowAbsent) {
-      // Solo revierte si este intento sigue vigente; otra pestaña pudo reclamar.
+      // Libera solo este intento; si otro sigue abierto, el borrador sigue
+      // protegido contra el descarte.
       await setLocalDraftCreationState(
         userId,
         draft.id,

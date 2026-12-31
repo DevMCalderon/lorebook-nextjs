@@ -87,18 +87,25 @@ beforeEach(() => {
       const draft = drafts.get(key(userId, id));
       if (!draft) return null;
       if (draft.status === "created") return draft;
+      const open =
+        draft.openAttempts ?? (draft.status === "creating" ? [0] : []);
       if (status === "local") {
-        if (attempt === undefined || draft.creationAttempt !== attempt) {
-          return draft;
-        }
-        const reverted = { ...draft, status };
+        if (attempt === undefined || !open.includes(attempt)) return draft;
+        const remaining = open.filter((value) => value !== attempt);
+        const reverted = {
+          ...draft,
+          status: remaining.length === 0 ? ("local" as const) : ("creating" as const),
+          openAttempts: remaining,
+        };
         drafts.set(key(userId, id), reverted);
         return reverted;
       }
+      const next = (draft.creationAttempt ?? 0) + 1;
       const claimed = {
         ...draft,
         status,
-        creationAttempt: (draft.creationAttempt ?? 0) + 1,
+        creationAttempt: next,
+        openAttempts: [...open, next],
       };
       drafts.set(key(userId, id), claimed);
       return claimed;
@@ -279,6 +286,25 @@ describe("materializeLocalDraft", () => {
     expect(created.status).toBe("created");
     expect(mocks.createDraftEntry).not.toHaveBeenCalled();
     expect(mocks.updateEntryTitle).not.toHaveBeenCalled();
+  });
+
+  it("no vuelve a local tras rowAbsent si otro intento sigue abierto", async () => {
+    addDraft({ id: draftId });
+    await mocks.setLocalDraftCreationState(user, draftId, "creating");
+    mocks.createDraftEntry.mockResolvedValueOnce({
+      ok: false,
+      error: "Parent entry not found.",
+      rowAbsent: true,
+    });
+
+    await expect(materializeLocalDraft(user, draftId)).rejects.toThrow(
+      "Parent entry not found.",
+    );
+
+    expect(drafts.get(key(user, draftId))).toMatchObject({
+      status: "creating",
+      openAttempts: [1],
+    });
   });
 
   it("rechaza borradores inexistentes de forma no reintentable", async () => {

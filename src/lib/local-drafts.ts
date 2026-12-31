@@ -22,9 +22,10 @@ export type LocalDraft = {
   title: string;
   seedYdoc: Uint8Array;
   status: LocalDraftStatus;
-  // Último intento que pasó el borrador a `creating`; solo el vigente puede
-  // devolver el borrador a `local`.
+  // Último intento que pasó el borrador a `creating` y lista de intentos aún
+  // sin resolver. Solo se vuelve a `local` cuando no queda ninguno abierto.
   creationAttempt?: number;
+  openAttempts?: number[];
 };
 
 type CreateLocalDraftInput = {
@@ -63,6 +64,8 @@ const storedDraftSchema = z
     seedYdoc: seedSchema,
     status: z.enum(["local", "creating", "created"]),
     creationAttempt: z.number().int().min(1).optional(),
+    // El 0 representa un intento antiguo en `creating` sin lista guardada.
+    openAttempts: z.array(z.number().int().min(0)).optional(),
   })
   .strict();
 
@@ -206,10 +209,15 @@ export async function updateLocalDraftTitle(
   }
 }
 
+function openCreationAttempts(draft: LocalDraft): number[] {
+  if (draft.openAttempts) return draft.openAttempts;
+  return draft.status === "creating" ? [0] : [];
+}
+
 // Un borrador `created` se devuelve sin cambios: ese estado es definitivo.
-// Al pasar a `creating` se incrementa el contador dentro de la transacción,
-// así dos reclamaciones nunca comparten número. Para volver a `local`, `attempt`
-// debe coincidir con el último guardado; si no, se devuelve el borrador tal cual.
+// Reclamar (`creating`) incrementa el contador y añade el intento a la lista de
+// abiertos dentro de la transacción. Liberar (`local`) quita solo ese intento y
+// vuelve a `local` únicamente si no queda ninguno abierto.
 export async function setLocalDraftCreationState(
   userId: string,
   draftId: string,
@@ -234,17 +242,25 @@ export async function setLocalDraftCreationState(
             result = draft;
             return;
           }
+          const open = openCreationAttempts(draft);
           if (status === "local") {
-            if (attempt === undefined || draft.creationAttempt !== attempt) {
+            if (attempt === undefined || !open.includes(attempt)) {
               result = draft;
               return;
             }
-            result = { ...draft, status };
+            const remaining = open.filter((value) => value !== attempt);
+            result = {
+              ...draft,
+              status: remaining.length === 0 ? "local" : "creating",
+              openAttempts: remaining,
+            };
           } else {
+            const next = (draft.creationAttempt ?? 0) + 1;
             result = {
               ...draft,
               status,
-              creationAttempt: (draft.creationAttempt ?? 0) + 1,
+              creationAttempt: next,
+              openAttempts: [...open, next],
             };
           }
           store.put(result);

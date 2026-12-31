@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeIndexedDb } from "../../test-support/fakeIndexeddb";
 import {
+  LOCAL_DRAFTS_STORE,
+  openLocalDraftDatabase,
+} from "./local-draft-storage";
+import {
   createLocalDraft,
   deleteLocalDraft,
   getLocalDraft,
@@ -103,26 +107,70 @@ describe("local drafts", () => {
     ).toMatchObject({ status: "created" });
   });
 
-  it("un intento solo vuelve a local si sigue vigente", async () => {
+  it("solo vuelve a local cuando no queda ningún intento abierto", async () => {
     const draft = await createLocalDraft(userA, { seedYdoc: seed });
 
-    // Dos reclamaciones seguidas reciben números distintos.
+    // Dos reclamaciones seguidas reciben números distintos y quedan abiertas.
     const first = await setLocalDraftCreationState(userA, draft.id, "creating");
-    expect(first).toMatchObject({ status: "creating", creationAttempt: 1 });
+    expect(first).toMatchObject({
+      status: "creating",
+      creationAttempt: 1,
+      openAttempts: [1],
+    });
     expect(
       await setLocalDraftCreationState(userA, draft.id, "creating"),
-    ).toMatchObject({ creationAttempt: 2 });
+    ).toMatchObject({ creationAttempt: 2, openAttempts: [1, 2] });
 
-    // El intento 1 ya no puede revertir; el 2 sí.
-    expect(
-      await setLocalDraftCreationState(userA, draft.id, "local", 1),
-    ).toMatchObject({ status: "creating", creationAttempt: 2 });
-    expect(
-      await setLocalDraftCreationState(userA, draft.id, "local", undefined),
-    ).toMatchObject({ status: "creating", creationAttempt: 2 });
+    // El intento 2 confirma que no hay fila, pero el 1 sigue abierto.
     expect(
       await setLocalDraftCreationState(userA, draft.id, "local", 2),
-    ).toMatchObject({ status: "local" });
+    ).toMatchObject({ status: "creating", openAttempts: [1] });
+    expect(await deleteLocalDraft(userA, draft.id)).toBeNull();
+    expect(
+      await setLocalDraftCreationState(userA, draft.id, "local", undefined),
+    ).toMatchObject({ status: "creating", openAttempts: [1] });
+
+    // Cuando el último intento también se libera, el descarte es seguro.
+    expect(
+      await setLocalDraftCreationState(userA, draft.id, "local", 1),
+    ).toMatchObject({ status: "local", openAttempts: [] });
+  });
+
+  it("mantiene la protección aunque otro intento se libere", async () => {
+    const draft = await createLocalDraft(userA, { seedYdoc: seed });
+
+    await setLocalDraftCreationState(userA, draft.id, "creating");
+    await setLocalDraftCreationState(userA, draft.id, "creating");
+    await setLocalDraftCreationState(userA, draft.id, "local", 2);
+
+    expect((await getLocalDraft(userA, draft.id))?.status).toBe("creating");
+    expect(await deleteLocalDraft(userA, draft.id)).toBeNull();
+  });
+
+  it("trata un borrador antiguo en creating sin lista como intento abierto", async () => {
+    const draft = await createLocalDraft(userA, { seedYdoc: seed });
+    const database = await openLocalDraftDatabase(userA);
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(LOCAL_DRAFTS_STORE, "readwrite");
+      transaction
+        .objectStore(LOCAL_DRAFTS_STORE)
+        .put({ ...draft, status: "creating", creationAttempt: 1 });
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+    database.close();
+
+    expect(
+      await setLocalDraftCreationState(userA, draft.id, "local", 1),
+    ).toMatchObject({ status: "creating" });
+    expect(await deleteLocalDraft(userA, draft.id)).toBeNull();
+    expect(
+      await setLocalDraftCreationState(userA, draft.id, "creating"),
+    ).toMatchObject({ creationAttempt: 2, openAttempts: [0, 2] });
+    expect(
+      await setLocalDraftCreationState(userA, draft.id, "local", 2),
+    ).toMatchObject({ status: "creating", openAttempts: [0] });
   });
 
   it("elimina el borrador solo del usuario que lo posee", async () => {

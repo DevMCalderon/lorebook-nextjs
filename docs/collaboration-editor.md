@@ -85,11 +85,12 @@ presencia o navegación relacionada con el editor. Ver también
   si el título local cambió durante la petición, se aplica el nuevo antes de
   marcar.
 - Antes de llamar a `createDraftEntry` el borrador pasa a `creating` y guarda
-  el número del intento: la fila puede existir aunque se pierda la respuesta.
-  Solo vuelve a `local` si el servidor responde con `rowAbsent` y ese intento
-  sigue siendo el último registrado, comprobado y escrito en la misma
-  transacción; otra pestaña pudo reclamar el borrador mientras tanto. El título
-  sigue siendo editable.
+  el número del intento en la lista de intentos abiertos: la fila puede existir
+  aunque se pierda la respuesta. Al recibir `rowAbsent` se libera solo ese
+  intento, dentro de la misma transacción, y el borrador vuelve a `local`
+  únicamente si no queda ninguno abierto; un intento con respuesta perdida
+  mantiene el bloqueo. Los borradores antiguos en `creating` sin lista se
+  tratan como con un intento abierto. El título sigue siendo editable.
 - El descarte local solo se permite con estado `local`. Descarte y
   materialización comparten una reserva exclusiva por borrador que se registra
   antes del primer await y se mantiene durante toda la operación: el descarte
