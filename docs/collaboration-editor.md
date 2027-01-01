@@ -61,3 +61,54 @@ presencia o navegación relacionada con el editor. Ver también
 - Si una sesión solo local tiene cambios en memoria y no hay persistencia
   disponible, `release()` debe rechazar de forma reintentable y conservar la
   sesión; nunca descartar cambios sin una copia durable.
+
+## Borradores locales
+
+- Los metadatos de un borrador se guardan en IndexedDB por usuario: UUID,
+  padre, título, estado (`local`, `creating` o `created`) y la semilla Yjs original como
+  bytes inmutables. El documento editable sigue usando la persistencia normal
+  de la entry, con el UUID como identificador; no se migra su formato.
+- La semilla no se actualiza cuando el usuario edita el documento. Los
+  reintentos de materialización siempre envían la semilla guardada, nunca el
+  estado Yjs actual.
+- La materialización sigue este orden: crear la fila con el UUID y la semilla
+  originales mediante `createDraftEntry`, aplicar el título local con
+  `updateEntryTitle` y solo entonces marcar el borrador como `created`. Si se
+  pierde una respuesta antes de `created`, el reintento recupera la fila
+  existente comparando el comprobante inmutable de creación, no el documento
+  editable. Si otra pestaña ya modificó el documento, la recuperación conserva
+  su `ydoc`, `content`, `plainText` y versión actuales; después se aplica el
+  título local según el flujo normal de materialización.
+- Un borrador con estado `created` no vuelve a llamar a `createDraftEntry`: su
+  documento del servidor puede haber cambiado y ya no coincidir con la semilla.
+  La activación de la sesión se hace después con `activateSync` usando la
+  semilla original como línea base.
+- Antes de crear un borrador se materializan los padres que también sean
+  borradores locales. El estado `created` se confirma con el título esperado:
+  si el título local cambió durante la petición, se aplica el nuevo antes de
+  marcar.
+- Antes de llamar a `createDraftEntry` el borrador pasa a `creating` y guarda
+  el número del intento en la lista de intentos abiertos: la fila puede existir
+  aunque se pierda la respuesta. Al recibir `rowAbsent` se libera solo ese
+  intento, dentro de la misma transacción, y el borrador vuelve a `local`
+  únicamente si no queda ninguno abierto; un intento con respuesta perdida
+  mantiene el bloqueo. Los borradores antiguos en `creating` sin lista se
+  tratan como con un intento abierto. El título sigue siendo editable.
+- El descarte local solo se permite con estado `local`. Descarte y
+  materialización comparten una reserva exclusiva por borrador que se registra
+  antes del primer await y se mantiene durante toda la operación: el descarte
+  rechaza si hay una materialización en curso, y la materialización espera al
+  descarte en curso y luego decide con el almacenamiento fresco (falla con
+  "Local draft not found" si el borrador ya se descartó). Primero se borran los
+  metadatos —punto de confirmación— y después las bases Yjs y claves auxiliares
+  del UUID; si la limpieza queda bloqueada por otra pestaña, el borrador ya no
+  puede reaparecer y el fallo se informa.
+- La sección crítica de la materialización —lectura del borrador, reclamo
+  `creating`, creación de la fila, escritura del título y confirmación `created`—
+  se excluye entre pestañas por usuario y UUID con Web Locks, porque la reserva en
+  memoria solo coordina una instancia del módulo y `updateEntryTitle` es
+  last-write-wins. La pestaña que llega después espera y decide con el
+  almacenamiento fresco. Si el navegador no expone Web Locks (contexto no seguro)
+  la materialización se rechaza antes de leer o escribir el borrador, que queda
+  en `local`; el descarte sigue protegido entre pestañas por el estado `creating`
+  y por el borrado condicional de los metadatos.

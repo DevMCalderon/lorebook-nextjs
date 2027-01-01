@@ -1,7 +1,8 @@
 "use server";
 
 // Crea una entry borrador con el UUID y la semilla Yjs generados en el cliente.
-// Los reintentos son idempotentes solo si coinciden dueño, padre y estado Yjs.
+// Los reintentos se verifican con un comprobante inmutable de la creación.
+import { createHash } from "node:crypto";
 import { Prisma } from "@/generated/prisma/client";
 import { loadEntryDocument } from "@/lib/collaboration/entry-document";
 import { withEntryTreeLock } from "@/lib/entry-tree-lock";
@@ -37,7 +38,7 @@ const draftEntrySelect = {
   type: true,
   parentId: true,
   deletedAt: true,
-  ydoc: true,
+  draftCreationDigest: true,
   docVersion: true,
   docGeneration: true,
 } as const;
@@ -59,7 +60,8 @@ export type CreatedEntryMetadata = {
 
 export type CreateDraftEntryResult =
   | { ok: true; entry: CreatedEntryMetadata }
-  | { ok: false; error: string };
+  // rowAbsent confirma que este intento no dejó ninguna fila con ese UUID.
+  | { ok: false; error: string; rowAbsent?: true };
 
 type DraftCreationOutcome = {
   result: CreateDraftEntryResult;
@@ -72,6 +74,20 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
     if (left[index] !== right[index]) return false;
   }
   return true;
+}
+
+function creationDigest(
+  userId: string,
+  entryId: string,
+  parentId: string | null,
+  seedYdoc: Uint8Array,
+): Uint8Array<ArrayBuffer> {
+  const hash = createHash("sha256");
+  hash.update("lorebook-draft-creation-v1\0");
+  hash.update(JSON.stringify([userId, entryId, parentId]));
+  hash.update("\0");
+  hash.update(seedYdoc);
+  return new Uint8Array(hash.digest());
 }
 
 function parseSeedDocument(seedYdoc: string) {
@@ -138,7 +154,7 @@ type ExistingDraftEntry = {
   type: string;
   parentId: string | null;
   deletedAt: Date | null;
-  ydoc: Uint8Array | null;
+  draftCreationDigest: Uint8Array | null;
   docVersion: number;
   docGeneration: number;
 };
@@ -146,15 +162,13 @@ type ExistingDraftEntry = {
 function resolveExistingDraft(
   existing: ExistingDraftEntry,
   userId: string,
-  parentId: string | null,
-  seedYdoc: Uint8Array,
+  expectedDigest: Uint8Array,
 ): CreateDraftEntryResult {
   if (
     existing.userId !== userId ||
     existing.deletedAt !== null ||
-    existing.parentId !== parentId ||
-    existing.ydoc === null ||
-    !bytesEqual(new Uint8Array(existing.ydoc), seedYdoc)
+    existing.draftCreationDigest === null ||
+    !bytesEqual(new Uint8Array(existing.draftCreationDigest), expectedDigest)
   ) {
     return { ok: false, error: CONFLICT_ERROR };
   }
@@ -168,15 +182,21 @@ export async function createDraftEntry(
   const userId = await requireUserId();
   const parsedInput = createDraftEntrySchema.safeParse(input);
   if (!parsedInput.success) {
-    return { ok: false, error: INVALID_DRAFT_ERROR };
+    return { ok: false, error: INVALID_DRAFT_ERROR, rowAbsent: true };
   }
 
   const entryId = parsedInput.data.entryId;
   const parentId = parsedInput.data.parentId ?? null;
   const parsedSeed = parseSeedDocument(parsedInput.data.seedYdoc);
   if (!parsedSeed.ok) {
-    return { ok: false, error: parsedSeed.error };
+    return { ok: false, error: parsedSeed.error, rowAbsent: true };
   }
+  const expectedDigest = creationDigest(
+    userId,
+    entryId,
+    parentId,
+    parsedSeed.ydoc,
+  );
 
   try {
     const outcome = await withEntryTreeLock<DraftCreationOutcome>(
@@ -188,12 +208,7 @@ export async function createDraftEntry(
         });
         if (existing) {
           return {
-            result: resolveExistingDraft(
-              existing,
-              userId,
-              parentId,
-              parsedSeed.ydoc,
-            ),
+            result: resolveExistingDraft(existing, userId, expectedDigest),
             created: false,
           };
         }
@@ -205,7 +220,11 @@ export async function createDraftEntry(
           });
           if (!parent) {
             return {
-              result: { ok: false, error: PARENT_NOT_FOUND_ERROR },
+              result: {
+                ok: false,
+                error: PARENT_NOT_FOUND_ERROR,
+                rowAbsent: true,
+              },
               created: false,
             };
           }
@@ -223,6 +242,7 @@ export async function createDraftEntry(
             docVersion: 1,
             docGeneration: 0,
             parentId,
+            draftCreationDigest: expectedDigest,
           },
           select: draftEntrySelect,
         });
@@ -249,11 +269,6 @@ export async function createDraftEntry(
     if (!existingAfterRace) {
       return { ok: false, error: CONFLICT_ERROR };
     }
-    return resolveExistingDraft(
-      existingAfterRace,
-      userId,
-      parentId,
-      parsedSeed.ydoc,
-    );
+    return resolveExistingDraft(existingAfterRace, userId, expectedDigest);
   }
 }

@@ -732,6 +732,71 @@ function getAckStorageKey(entryId: string, generation: number): string {
   return `${ACK_STORAGE_PREFIX}:${entryId}:g${generation}`;
 }
 
+function deleteIndexedDbDatabase(name: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name);
+    request.onsuccess = () => resolve();
+    request.onerror = () => {
+      reject(request.error ?? new Error("Could not delete local entry data"));
+    };
+    request.onblocked = () => {
+      reject(new Error("Local entry data is still open in another tab"));
+    };
+  });
+}
+
+// Solo se usa al descartar un borrador que nunca llegó al servidor. Borra las
+// cachés Yjs y los punteros que conoce la sesión sin tocar otras entries.
+export async function deleteLocalEntryPersistence(
+  entryId: string,
+): Promise<void> {
+  const baseName = getPersistenceName(entryId, 0);
+  const databaseNames = new Set<string>([baseName]);
+
+  if (
+    typeof indexedDB !== "undefined" &&
+    typeof indexedDB.databases === "function"
+  ) {
+    try {
+      const databases = await indexedDB.databases();
+      for (const database of databases) {
+        if (
+          database.name === baseName ||
+          database.name?.startsWith(`${baseName}:`)
+        ) {
+          databaseNames.add(database.name);
+        }
+      }
+    } catch {
+      // Sin enumeración seguimos borrando la caché base conocida.
+    }
+  }
+
+  let firstError: unknown = null;
+  if (typeof indexedDB !== "undefined") {
+    for (const name of databaseNames) {
+      try {
+        await deleteIndexedDbDatabase(name);
+      } catch (error) {
+        firstError ??= error;
+      }
+    }
+  }
+
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(getPersistenceCacheStorageKey(entryId));
+    }
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem(getAckStorageKey(entryId, 0));
+    }
+  } catch (error) {
+    firstError ??= error;
+  }
+
+  if (firstError) throw firstError;
+}
+
 // y-indexeddb 9.x no rechaza whenSynced cuando IndexedDB no abre: la apertura
 // interna rechaza y la espera de sincronización queda pendiente para siempre.
 // Esperamos primero a la apertura para que ese fallo llegue al catch y active

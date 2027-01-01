@@ -28,6 +28,9 @@ model Entry {
   ydoc          Bytes?
   docVersion    Int      @default(0)
   docGeneration Int      @default(0)
+  // Comprobante inmutable de la creación original de un borrador local:
+  // SHA-256 de propietario, UUID, padre y semilla. No depende del ydoc editable.
+  draftCreationDigest Bytes?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

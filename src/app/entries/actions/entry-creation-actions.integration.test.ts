@@ -190,6 +190,48 @@ describe("createDraftEntry", () => {
     expect(row.name).toBe("Título ya guardado");
   });
 
+  it("recupera la creación aunque el documento del servidor haya cambiado", async () => {
+    const input = makeInput();
+    await createDraftEntry(input);
+    const edited = loadEntryDocument(decodeBase64(paragraphSeed));
+    try {
+      await prisma.entry.update({
+        where: { id: input.entryId },
+        data: {
+          name: "Editado tras perder la respuesta",
+          ydoc: edited.ydoc,
+          content: edited.blocks as object,
+          plainText: edited.plainText,
+          docVersion: 2,
+        },
+      });
+    } finally {
+      edited.doc.destroy();
+    }
+    const beforeRetry = await prisma.entry.findUniqueOrThrow({
+      where: { id: input.entryId },
+    });
+    revalidatePathMock.mockClear();
+
+    const retry = await createDraftEntry(input);
+
+    expect(retry).toEqual({
+      ok: true,
+      entry: {
+        id: input.entryId,
+        name: "Editado tras perder la respuesta",
+        type: "character",
+        parentId: null,
+        docVersion: 2,
+        docGeneration: 0,
+      },
+    });
+    await expect(
+      prisma.entry.findUniqueOrThrow({ where: { id: input.entryId } }),
+    ).resolves.toEqual(beforeRetry);
+    expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
+
   it("resuelve dos llamadas concurrentes con éxito y una sola fila", async () => {
     const input = makeInput();
 
@@ -280,6 +322,7 @@ describe("createDraftEntry", () => {
     await expect(createDraftEntry(missingParentInput)).resolves.toEqual({
       ok: false,
       error: "Parent entry not found.",
+      rowAbsent: true,
     });
     await expect(
       prisma.entry.findUnique({ where: { id: missingParentInput.entryId } }),
@@ -292,6 +335,7 @@ describe("createDraftEntry", () => {
     await expect(createDraftEntry(foreignParentInput)).resolves.toEqual({
       ok: false,
       error: "Parent entry not found.",
+      rowAbsent: true,
     });
     await expect(
       prisma.entry.findUnique({ where: { id: foreignParentInput.entryId } }),
@@ -306,6 +350,7 @@ describe("createDraftEntry", () => {
     await expect(createDraftEntry(deletedParentInput)).resolves.toEqual({
       ok: false,
       error: "Parent entry not found.",
+      rowAbsent: true,
     });
     await expect(
       prisma.entry.findUnique({ where: { id: deletedParentInput.entryId } }),
@@ -317,6 +362,7 @@ describe("createDraftEntry", () => {
       where: { userId: { in: [userAId, userBId] } },
     });
     const ids: string[] = [];
+    // Todos se rechazan antes de escribir, así que confirman que no hay fila.
     const cases: Array<CreateDraftEntryInput | null> = [
       { entryId: "not-a-uuid", parentId: null, seedYdoc: emptySeed },
       makeInput({ parentId: "" }),
@@ -330,6 +376,7 @@ describe("createDraftEntry", () => {
       await expect(createDraftEntry(input!)).resolves.toEqual({
         ok: false,
         error: "Invalid entry draft.",
+        rowAbsent: true,
       });
     }
 
@@ -355,6 +402,7 @@ describe("createDraftEntry", () => {
     await expect(createDraftEntry(input)).resolves.toEqual({
       ok: false,
       error: DOCUMENT_TOO_LARGE_MESSAGE,
+      rowAbsent: true,
     });
     await expect(
       prisma.entry.findUnique({ where: { id: input.entryId } }),
