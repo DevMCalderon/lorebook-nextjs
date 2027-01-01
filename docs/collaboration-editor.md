@@ -106,6 +106,6 @@ presencia o navegación relacionada con el editor. Ver también
   memoria solo coordina una instancia del módulo y `updateEntryTitle` es
   last-write-wins. La pestaña que llega después espera y decide con el
   almacenamiento fresco. Si el navegador no expone Web Locks (contexto no seguro)
-  no hay dónde excluirlas y esa garantía se pierde; el descarte sigue protegido
-  entre pestañas por el estado `creating` y por el borrado condicional de los
-  metadatos.
+  la materialización se rechaza antes de leer o escribir el borrador, que queda
+  en `local`; el descarte sigue protegido entre pestañas por el estado `creating`
+  y por el borrado condicional de los metadatos.

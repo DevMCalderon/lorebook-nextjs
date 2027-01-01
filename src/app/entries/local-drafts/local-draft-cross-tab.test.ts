@@ -252,14 +252,31 @@ describe("materialización entre pestañas", () => {
     expect(locks.overlapped).toBe(false);
   });
 
-  it("materializa cuando el navegador no expone Web Locks", async () => {
+  it("rechaza la materialización sin Web Locks en dos pestañas sin escribir", async () => {
     vi.stubGlobal("navigator", {});
-    const tab = await loadTab();
-    addDraft("Idea");
+    const tabA = await loadTab();
+    const tabB = await loadTab();
+    addDraft("Old");
 
-    const created = await tab.materializeLocalDraft(user, draftId);
+    const results = await Promise.allSettled([
+      tabA.materializeLocalDraft(user, draftId),
+      tabB.materializeLocalDraft(user, draftId),
+    ]);
 
-    expect(created.status).toBe("created");
-    expect(serverTitles.get(draftId)).toBe("Idea");
+    for (const result of results) {
+      expect(result.status).toBe("rejected");
+      if (result.status === "rejected") {
+        expect(result.reason).toMatchObject({
+          name: "NonRetryableSaveError",
+          message: expect.stringContaining("cannot safely materialize local drafts"),
+        });
+      }
+    }
+    expect(mocks.createDraftEntry).not.toHaveBeenCalled();
+    expect(mocks.updateEntryTitle).not.toHaveBeenCalled();
+    expect(drafts.get(key(user, draftId))).toMatchObject({
+      title: "Old",
+      status: "local",
+    });
   });
 });

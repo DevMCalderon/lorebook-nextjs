@@ -54,15 +54,21 @@ function inFlightKey(userId: string, draftId: string): string {
 // evita solaparse dentro de esta instancia; otra pestaña puede materializar el
 // mismo borrador y dejar un título viejo sobre la fila ya confirmada, así que
 // la exclusión vive en el almacenamiento compartido del navegador y cubre toda
-// la secuencia. Sin Web Locks (p. ej. contexto no seguro) no hay dónde
-// excluirlas: se mantiene el comportamiento de una sola pestaña.
+// la secuencia. Sin Web Locks no hay forma segura de coordinar las pestañas:
+// se rechaza antes de tocar el borrador en lugar de materializar sin exclusión.
 function withDraftTabLock<T>(
   userId: string,
   draftId: string,
   task: () => Promise<T>,
 ): Promise<T> {
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-  if (!locks) return task();
+  if (!locks) {
+    return Promise.reject(
+      new NonRetryableSaveError(
+        "This browser cannot safely materialize local drafts. Use a secure context in an up-to-date browser.",
+      ),
+    );
+  }
   // lib.dom tipa request como Promise<T> con callback () => T, pero la API real
   // espera lo que devuelve el callback, así que T ya es el resultado de la tarea.
   return locks.request(

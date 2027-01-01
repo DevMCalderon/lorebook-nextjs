@@ -57,8 +57,10 @@ agentes y revisores para evitar falsos positivos.
   `updateEntryTitle` last-write-wins, la escritura vieja queda al final y el
   confirmador ya no la repara porque el estado `created` es definitivo. La
   exclusión debe vivir en un almacenamiento compartido del navegador —Web Locks
-  por usuario y UUID— y cubrir lectura, creación, título y confirmación. El
-  descarte no necesita esa exclusión: ya lo frena el estado `creating` durable.
+  por usuario y UUID— y cubrir lectura, creación, título y confirmación. Si el
+  navegador no expone Web Locks no se debe seguir sin exclusión: la
+  materialización se rechaza antes de tocar el borrador. El descarte no necesita
+  esa exclusión: ya lo frena el estado `creating` durable.
 
 ### `client-session.ts`
 

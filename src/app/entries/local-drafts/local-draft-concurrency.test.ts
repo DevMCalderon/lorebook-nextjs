@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LocalDraft } from "@/lib/local-drafts";
 import { NonRetryableSaveError } from "@/lib/save-errors";
 
@@ -57,6 +57,21 @@ function addDraft() {
   drafts.set(key(user, draftId), draft);
   return draft;
 }
+
+beforeAll(() => {
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: (
+        name: string,
+        callback: (lock: { name: string; mode: "exclusive" }) => Promise<unknown>,
+      ) => callback({ name, mode: "exclusive" }),
+    },
+  });
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
 
 beforeEach(() => {
   drafts.clear();

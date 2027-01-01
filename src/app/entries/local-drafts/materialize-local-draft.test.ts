@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeBase64 } from "@/lib/collaboration/protocol";
 import type { LocalDraft } from "@/lib/local-drafts";
 import { NonRetryableSaveError } from "@/lib/save-errors";
@@ -64,6 +64,21 @@ function entryResult(id: string) {
     },
   };
 }
+
+beforeAll(() => {
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: (
+        name: string,
+        callback: (lock: { name: string; mode: "exclusive" }) => Promise<unknown>,
+      ) => callback({ name, mode: "exclusive" }),
+    },
+  });
+});
+
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
 
 beforeEach(() => {
   drafts.clear();
