@@ -203,10 +203,35 @@ Antes de cada commit y de cada PR, en este orden:
 1. **Lee tu diff:** `git diff HEAD` (incluye lo que ya está en el índice) más `git status` para los archivos nuevos, archivo por archivo (fase 6). Antes del PR, el diff completo es `git diff main...HEAD`.
 2. **Auditor local:** `coderabbit review --uncommitted --include-untracked` sobre los cambios sin commitear (requiere `coderabbit auth login` una vez). Si ya hay commits, `coderabbit review` a secas los incluye. Corrige cada hallazgo o descártalo con un motivo.
 3. **Verificación:** `npm run lint`, `npm run typegen`, `npm run typecheck`, `npm run test` y `npm run docs:check` en verde.
-4. **PR con contexto:** rellena la plantilla de `.github/pull_request_template.md`. El nivel de riesgo va como bullets, no checkboxes, para que el contador de tareas de GitHub no cuente opciones excluyentes. Marca riesgo **rojo** si tocas auth, Prisma/base de datos, estado global o cualquiera de los casos rojos; entonces revisa línea por línea el código de producción sensible del diff (sin contar pruebas, lockfiles ni archivos generados). En diffs grandes prioriza auth, validación de entrada, migraciones, sincronización y estado; documenta en el PR qué zonas revisaste.
+4. **PR con contexto:** rellena la plantilla de `.github/pull_request_template.md`. El nivel de riesgo va como bullets, no checkboxes, para que el contador de tareas de GitHub no cuente opciones excluyentes. Marca riesgo **rojo** si tocas auth, Prisma/base de datos, estado global o cualquiera de los casos rojos; entonces revisa línea por línea el código de producción sensible del diff (sin contar pruebas, lockfiles ni archivos generados). En diffs grandes prioriza auth, validación de entrada, migraciones, sincronización y estado; documenta en el PR qué zonas revisaste. La descripción sigue las reglas de «Descripción del PR».
 5. **Revisión del bot (manual, solo con PR):** pide revisión con `gh pr comment <número> --body "@coderabbitai review"` cuando el PR esté listo o sea de riesgo rojo, no en cada commit (gasta cupo). Si `gh` falla, dímelo. Tras cada push, resuelve con `gh api graphql` (`resolveReviewThread`) los hilos corregidos, responde citando el commit que los arregla sin mencionar al bot y dime cuáles cerraste. El auditor diario sigue siendo `coderabbit review` en local.
 
 El template solo aplica a PRs. Flujo: rama → PR → CI → merge; sin push directo a `main` ni merge con CI en rojo. Revisa siempre tu propio diff: en rojo línea por línea; en amarillo y verde basta el resumen y la evidencia.
+
+### Descripción del PR
+
+- Créala al abrir un PR nuevo o actualízala solo cuando yo lo pida explícitamente; no la actualices automáticamente tras cada commit o push. Para cambios pequeños, el mensaje del commit es suficiente.
+- Máximo 150–200 palabras. Resume solo qué cambia y por qué, riesgo, verificación y pendientes.
+- No expliques clase por clase ni archivo por archivo; eso ya queda en los commits y en el resumen técnico de CodeRabbit.
+- Mantén la plantilla de riesgo y verificación, pero actualiza solo las secciones afectadas cuando corresponda; no reescribas todo el cuerpo por costumbre.
+
+Ejemplo de descripción compacta:
+
+```markdown
+## Qué cambia y por qué
+Añade borradores locales persistentes y su materialización idempotente; aún sin UI ni sesiones de edición. Los metadatos viven en IndexedDB y la creación en servidor usa siempre el UUID y la semilla originales. El comprobante inmutable `draftCreationDigest` permite reintentar sin pisar ediciones posteriores. El descarte local solo se permite antes de intentar crear, y descarte y materialización se excluyen por borrador y entre pestañas con Web Locks.
+
+## Riesgo
+Rojo: nueva columna y migración, y coordinación de borrado/creación entre pestañas. Código sensible revisado línea por línea.
+
+## Verificación
+- lint, typegen, typecheck, test (38/365), integration (7/59), docs:check
+- auditoría local sin hallazgos
+- migración aplicada en desarrollo y rama test
+
+## Pendiente
+- Integrar la UI y activar la sesión con `activateSync` usando la semilla original.
+```
 
 ## Lo que NO debes hacer
 
