@@ -62,11 +62,8 @@ function requireDraftTabLocks(): LockManager {
   return locks;
 }
 
-// Reserva exclusiva entre pestañas por usuario y UUID. El Map `operations` solo
-// evita solaparse dentro de esta instancia; otra pestaña puede materializar el
-// mismo borrador y dejar un título viejo sobre la fila ya confirmada, así que
-// la exclusión vive en el almacenamiento compartido del navegador y cubre toda
-// la secuencia.
+// `operations` solo coordina esta instancia; otra pestaña podría confirmar la
+// fila y dejar un título viejo, así que la exclusión vive en Web Locks.
 async function withDraftTabLock<T>(
   userId: string,
   draftId: string,
@@ -111,7 +108,31 @@ async function resolveDraftChain(
   return chain.reverse();
 }
 
-function materializeDraft(
+function startMaterialization(
+  userId: string,
+  draftId: string,
+  run: () => Promise<LocalDraft>,
+): Promise<LocalDraft> {
+  const key = inFlightKey(userId, draftId);
+  const existing = operations.get(key);
+  if (existing?.kind === "materialize") return existing.promise;
+  if (existing) {
+    // El resultado de la otra operación no decide la nuestra: al terminar se
+    // relee el almacenamiento para decidir con datos frescos.
+    const retry = () => startMaterialization(userId, draftId, run);
+    return existing.promise.then(retry, retry);
+  }
+
+  const task = run().finally(() => {
+    if (operations.get(key)?.promise === task) {
+      operations.delete(key);
+    }
+  });
+  operations.set(key, { kind: "materialize", promise: task });
+  return task;
+}
+
+function materializeDraftLocked(
   userId: string,
   draftId: string,
 ): Promise<LocalDraft> {
@@ -180,29 +201,6 @@ async function materializeDraftExclusive(
   }
 }
 
-function materializeSingleDraft(
-  userId: string,
-  draftId: string,
-): Promise<LocalDraft> {
-  const key = inFlightKey(userId, draftId);
-  const existing = operations.get(key);
-  if (existing?.kind === "materialize") return existing.promise;
-  if (existing) {
-    // El resultado de la otra operación no decide la nuestra: al terminar se
-    // relee el almacenamiento para decidir con datos frescos.
-    const retry = () => materializeSingleDraft(userId, draftId);
-    return existing.promise.then(retry, retry);
-  }
-
-  const task = materializeDraft(userId, draftId).finally(() => {
-    if (operations.get(key)?.promise === task) {
-      operations.delete(key);
-    }
-  });
-  operations.set(key, { kind: "materialize", promise: task });
-  return task;
-}
-
 async function runMaterialization(
   userId: string,
   draftId: string,
@@ -213,8 +211,10 @@ async function runMaterialization(
   for (const currentId of chain) {
     result =
       currentId === draftId
-        ? await materializeDraft(userId, currentId)
-        : await materializeSingleDraft(userId, currentId);
+        ? await materializeDraftLocked(userId, currentId)
+        : await startMaterialization(userId, currentId, () =>
+            materializeDraftLocked(userId, currentId),
+          );
   }
   if (!result) {
     throw new NonRetryableSaveError("Local draft not found.");
@@ -226,19 +226,7 @@ export function materializeLocalDraft(
   userId: string,
   draftId: string,
 ): Promise<LocalDraft> {
-  const key = inFlightKey(userId, draftId);
-  const existing = operations.get(key);
-  if (existing?.kind === "materialize") return existing.promise;
-  if (existing) {
-    const retry = () => materializeLocalDraft(userId, draftId);
-    return existing.promise.then(retry, retry);
-  }
-
-  const task = runMaterialization(userId, draftId).finally(() => {
-    if (operations.get(key)?.promise === task) {
-      operations.delete(key);
-    }
-  });
-  operations.set(key, { kind: "materialize", promise: task });
-  return task;
+  return startMaterialization(userId, draftId, () =>
+    runMaterialization(userId, draftId),
+  );
 }

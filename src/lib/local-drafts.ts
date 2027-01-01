@@ -6,11 +6,9 @@ import {
   ENTRY_TITLE_TOO_LONG_MESSAGE,
   isEntryTitleWithinLimit,
 } from "./entry-title";
-import {
-  LOCAL_DRAFTS_STORE,
-  localDraftTransactionError,
-  openLocalDraftDatabase,
-} from "./local-draft-storage";
+
+const DATABASE_PREFIX = "lorebook-local-drafts:";
+const STORE_NAME = "drafts";
 
 // `creating`: la creación se intentó y la fila puede existir en el servidor.
 export type LocalDraftStatus = "local" | "creating" | "created";
@@ -78,6 +76,83 @@ function parseStoredDraft(value: unknown): LocalDraft | null {
   return parsed.data;
 }
 
+function openLocalDraftDatabase(userId: string): Promise<IDBDatabase> {
+  if (typeof indexedDB === "undefined") {
+    return Promise.reject(
+      new Error("IndexedDB is not available for local drafts"),
+    );
+  }
+
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(
+      `${DATABASE_PREFIX}${encodeURIComponent(userId)}`,
+      1,
+    );
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains(STORE_NAME)) {
+        database.createObjectStore(STORE_NAME, { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => {
+      const database = request.result;
+      database.onversionchange = () => database.close();
+      resolve(database);
+    };
+    request.onerror = () => {
+      reject(request.error ?? new Error("Could not open local drafts"));
+    };
+  });
+}
+
+function transactionError(transaction: IDBTransaction): Error {
+  return transaction.error ?? new Error("Local draft transaction failed");
+}
+
+function onRequestSuccess<T>(
+  request: IDBRequest<T>,
+  handle: (value: T) => void,
+  fail: (error: unknown) => void,
+): void {
+  request.onsuccess = () => {
+    try {
+      handle(request.result);
+    } catch (error) {
+      fail(error);
+    }
+  };
+}
+
+async function withDraftTransaction<T>(
+  userId: string,
+  mode: IDBTransactionMode,
+  action: (
+    store: IDBObjectStore,
+    complete: (value: T) => void,
+    fail: (error: unknown) => void,
+  ) => void,
+): Promise<T> {
+  const database = await openLocalDraftDatabase(userId);
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, mode);
+      let result!: T;
+      transaction.oncomplete = () => resolve(result);
+      transaction.onerror = () => reject(transactionError(transaction));
+      transaction.onabort = () => reject(transactionError(transaction));
+      action(
+        transaction.objectStore(STORE_NAME),
+        (value) => {
+          result = value;
+        },
+        reject,
+      );
+    });
+  } finally {
+    database.close();
+  }
+}
+
 export async function createLocalDraft(
   userId: string,
   input: CreateLocalDraftInput,
@@ -92,19 +167,14 @@ export async function createLocalDraft(
     seedYdoc: new Uint8Array(parsedInput.seedYdoc),
     status: "local",
   };
-  const database = await openLocalDraftDatabase(parsedUserId);
-
-  try {
-    return await new Promise<LocalDraft>((resolve, reject) => {
-      const transaction = database.transaction(LOCAL_DRAFTS_STORE, "readwrite");
-      transaction.objectStore(LOCAL_DRAFTS_STORE).add(draft);
-      transaction.oncomplete = () => resolve(draft);
-      transaction.onerror = () => reject(localDraftTransactionError(transaction));
-      transaction.onabort = () => reject(localDraftTransactionError(transaction));
-    });
-  } finally {
-    database.close();
-  }
+  return withDraftTransaction<LocalDraft>(
+    parsedUserId,
+    "readwrite",
+    (store, complete) => {
+      store.add(draft);
+      complete(draft);
+    },
+  );
 }
 
 export async function getLocalDraft(
@@ -114,59 +184,64 @@ export async function getLocalDraft(
   const parsedUserId = userIdSchema.parse(userId);
   const parsedDraftId = draftIdSchema.safeParse(draftId);
   if (!parsedDraftId.success) return null;
-  const database = await openLocalDraftDatabase(parsedUserId);
 
-  try {
-    return await new Promise<LocalDraft | null>((resolve, reject) => {
-      const transaction = database.transaction(LOCAL_DRAFTS_STORE, "readonly");
-      const request = transaction
-        .objectStore(LOCAL_DRAFTS_STORE)
-        .get(parsedDraftId.data);
-      let draft: LocalDraft | null = null;
-      request.onsuccess = () => {
-        try {
-          draft = parseStoredDraft(request.result);
-        } catch (error) {
-          reject(error);
-        }
-      };
-      transaction.oncomplete = () => resolve(draft);
-      transaction.onerror = () => reject(localDraftTransactionError(transaction));
-      transaction.onabort = () => reject(localDraftTransactionError(transaction));
-    });
-  } finally {
-    database.close();
-  }
+  return withDraftTransaction<LocalDraft | null>(
+    parsedUserId,
+    "readonly",
+    (store, complete, fail) => {
+      onRequestSuccess(
+        store.get(parsedDraftId.data),
+        (value) => complete(parseStoredDraft(value)),
+        fail,
+      );
+    },
+  );
 }
 
 export async function listLocalDrafts(
   userId: string,
 ): Promise<LocalDraft[]> {
   const parsedUserId = userIdSchema.parse(userId);
-  const database = await openLocalDraftDatabase(parsedUserId);
 
-  try {
-    return await new Promise<LocalDraft[]>((resolve, reject) => {
-      const transaction = database.transaction(LOCAL_DRAFTS_STORE, "readonly");
-      const request = transaction.objectStore(LOCAL_DRAFTS_STORE).getAll();
-      let drafts: LocalDraft[] = [];
-      request.onsuccess = () => {
-        try {
-          drafts = (request.result as unknown[])
-            .map(parseStoredDraft)
-            .filter((draft): draft is LocalDraft => draft !== null)
-            .sort((left, right) => left.id.localeCompare(right.id));
-        } catch (error) {
-          reject(error);
-        }
-      };
-      transaction.oncomplete = () => resolve(drafts);
-      transaction.onerror = () => reject(localDraftTransactionError(transaction));
-      transaction.onabort = () => reject(localDraftTransactionError(transaction));
-    });
-  } finally {
-    database.close();
-  }
+  return withDraftTransaction<LocalDraft[]>(
+    parsedUserId,
+    "readonly",
+    (store, complete, fail) => {
+      onRequestSuccess(
+        store.getAll(),
+        (value) =>
+          complete(
+            (value as unknown[])
+              .map(parseStoredDraft)
+              .filter((draft): draft is LocalDraft => draft !== null)
+              .sort((left, right) => left.id.localeCompare(right.id)),
+          ),
+        fail,
+      );
+    },
+  );
+}
+
+function updateStoredDraft(
+  userId: string,
+  draftId: string,
+  change: (draft: LocalDraft | null) => LocalDraft | null,
+): Promise<LocalDraft | null> {
+  return withDraftTransaction<LocalDraft | null>(
+    userId,
+    "readwrite",
+    (store, complete, fail) => {
+      onRequestSuccess(
+        store.get(draftId),
+        (value) => {
+          const updated = change(parseStoredDraft(value));
+          if (updated) store.put(updated);
+          complete(updated);
+        },
+        fail,
+      );
+    },
+  );
 }
 
 export async function updateLocalDraftTitle(
@@ -177,36 +252,19 @@ export async function updateLocalDraftTitle(
   const parsedUserId = userIdSchema.parse(userId);
   const parsedDraftId = draftIdSchema.parse(draftId);
   const parsedTitle = titleSchema.parse(title);
-  const database = await openLocalDraftDatabase(parsedUserId);
-
-  try {
-    return await new Promise<LocalDraft>((resolve, reject) => {
-      const transaction = database.transaction(LOCAL_DRAFTS_STORE, "readwrite");
-      const store = transaction.objectStore(LOCAL_DRAFTS_STORE);
-      const request = store.get(parsedDraftId);
-      let updated: LocalDraft | null = null;
-      request.onsuccess = () => {
-        try {
-          const draft = parseStoredDraft(request.result);
-          if (!draft) throw new Error("Local draft not found");
-          if (draft.status === "created") {
-            throw new Error("Local draft is already created");
-          }
-          updated = { ...draft, title: parsedTitle };
-          store.put(updated);
-        } catch (error) {
-          reject(error);
-        }
-      };
-      transaction.oncomplete = () => {
-        if (updated) resolve(updated);
-      };
-      transaction.onerror = () => reject(localDraftTransactionError(transaction));
-      transaction.onabort = () => reject(localDraftTransactionError(transaction));
-    });
-  } finally {
-    database.close();
-  }
+  const updated = await updateStoredDraft(
+    parsedUserId,
+    parsedDraftId,
+    (draft) => {
+      if (!draft) return null;
+      if (draft.status === "created") {
+        throw new Error("Local draft is already created");
+      }
+      return { ...draft, title: parsedTitle };
+    },
+  );
+  if (!updated) throw new Error("Local draft not found");
+  return updated;
 }
 
 function openCreationAttempts(draft: LocalDraft): number[] {
@@ -214,7 +272,6 @@ function openCreationAttempts(draft: LocalDraft): number[] {
   return draft.status === "creating" ? [0] : [];
 }
 
-// Un borrador `created` se devuelve sin cambios: ese estado es definitivo.
 // Reclamar (`creating`) incrementa el contador y añade el intento a la lista de
 // abiertos dentro de la transacción. Liberar (`local`) quita solo ese intento y
 // vuelve a `local` únicamente si no queda ninguno abierto.
@@ -226,55 +283,27 @@ export async function setLocalDraftCreationState(
 ): Promise<LocalDraft | null> {
   const parsedUserId = userIdSchema.parse(userId);
   const parsedDraftId = draftIdSchema.parse(draftId);
-  const database = await openLocalDraftDatabase(parsedUserId);
 
-  try {
-    return await new Promise<LocalDraft | null>((resolve, reject) => {
-      const transaction = database.transaction(LOCAL_DRAFTS_STORE, "readwrite");
-      const store = transaction.objectStore(LOCAL_DRAFTS_STORE);
-      const request = store.get(parsedDraftId);
-      let result: LocalDraft | null = null;
-      request.onsuccess = () => {
-        try {
-          const draft = parseStoredDraft(request.result);
-          if (!draft) return;
-          if (draft.status === "created") {
-            result = draft;
-            return;
-          }
-          const open = openCreationAttempts(draft);
-          if (status === "local") {
-            if (attempt === undefined || !open.includes(attempt)) {
-              result = draft;
-              return;
-            }
-            const remaining = open.filter((value) => value !== attempt);
-            result = {
-              ...draft,
-              status: remaining.length === 0 ? "local" : "creating",
-              openAttempts: remaining,
-            };
-          } else {
-            const next = (draft.creationAttempt ?? 0) + 1;
-            result = {
-              ...draft,
-              status,
-              creationAttempt: next,
-              openAttempts: [...open, next],
-            };
-          }
-          store.put(result);
-        } catch (error) {
-          reject(error);
-        }
+  return updateStoredDraft(parsedUserId, parsedDraftId, (draft) => {
+    if (!draft || draft.status === "created") return draft;
+    const open = openCreationAttempts(draft);
+    if (status === "local") {
+      if (attempt === undefined || !open.includes(attempt)) return draft;
+      const remaining = open.filter((value) => value !== attempt);
+      return {
+        ...draft,
+        status: remaining.length === 0 ? "local" : "creating",
+        openAttempts: remaining,
       };
-      transaction.oncomplete = () => resolve(result);
-      transaction.onerror = () => reject(localDraftTransactionError(transaction));
-      transaction.onabort = () => reject(localDraftTransactionError(transaction));
-    });
-  } finally {
-    database.close();
-  }
+    }
+    const next = (draft.creationAttempt ?? 0) + 1;
+    return {
+      ...draft,
+      status,
+      creationAttempt: next,
+      openAttempts: [...open, next],
+    };
+  });
 }
 
 export async function markLocalDraftCreated(
@@ -285,36 +314,12 @@ export async function markLocalDraftCreated(
   const parsedUserId = userIdSchema.parse(userId);
   const parsedDraftId = draftIdSchema.parse(draftId);
   const parsedTitle = titleSchema.parse(expectedTitle);
-  const database = await openLocalDraftDatabase(parsedUserId);
 
-  try {
-    return await new Promise<LocalDraft | null>((resolve, reject) => {
-      const transaction = database.transaction(LOCAL_DRAFTS_STORE, "readwrite");
-      const store = transaction.objectStore(LOCAL_DRAFTS_STORE);
-      const request = store.get(parsedDraftId);
-      let result: LocalDraft | null = null;
-      request.onsuccess = () => {
-        try {
-          const draft = parseStoredDraft(request.result);
-          if (!draft) return;
-          if (draft.status === "created") {
-            result = draft;
-            return;
-          }
-          if (draft.title !== parsedTitle) return;
-          result = { ...draft, status: "created" };
-          store.put(result);
-        } catch (error) {
-          reject(error);
-        }
-      };
-      transaction.oncomplete = () => resolve(result);
-      transaction.onerror = () => reject(localDraftTransactionError(transaction));
-      transaction.onabort = () => reject(localDraftTransactionError(transaction));
-    });
-  } finally {
-    database.close();
-  }
+  return updateStoredDraft(parsedUserId, parsedDraftId, (draft) => {
+    if (!draft || draft.status === "created") return draft;
+    if (draft.title !== parsedTitle) return null;
+    return { ...draft, status: "created" };
+  });
 }
 
 export async function deleteLocalDraft(
@@ -323,29 +328,24 @@ export async function deleteLocalDraft(
 ): Promise<LocalDraft | null> {
   const parsedUserId = userIdSchema.parse(userId);
   const parsedDraftId = draftIdSchema.parse(draftId);
-  const database = await openLocalDraftDatabase(parsedUserId);
 
-  try {
-    return await new Promise<LocalDraft | null>((resolve, reject) => {
-      const transaction = database.transaction(LOCAL_DRAFTS_STORE, "readwrite");
-      const store = transaction.objectStore(LOCAL_DRAFTS_STORE);
-      const request = store.get(parsedDraftId);
-      let deleted: LocalDraft | null = null;
-      request.onsuccess = () => {
-        try {
-          const draft = parseStoredDraft(request.result);
-          if (!draft || draft.status !== "local") return;
-          deleted = draft;
+  return withDraftTransaction<LocalDraft | null>(
+    parsedUserId,
+    "readwrite",
+    (store, complete, fail) => {
+      onRequestSuccess(
+        store.get(parsedDraftId),
+        (value) => {
+          const draft = parseStoredDraft(value);
+          if (!draft || draft.status !== "local") {
+            complete(null);
+            return;
+          }
           store.delete(parsedDraftId);
-        } catch (error) {
-          reject(error);
-        }
-      };
-      transaction.oncomplete = () => resolve(deleted);
-      transaction.onerror = () => reject(localDraftTransactionError(transaction));
-      transaction.onabort = () => reject(localDraftTransactionError(transaction));
-    });
-  } finally {
-    database.close();
-  }
+          complete(draft);
+        },
+        fail,
+      );
+    },
+  );
 }

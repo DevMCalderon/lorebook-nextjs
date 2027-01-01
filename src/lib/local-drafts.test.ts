@@ -1,10 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeIndexedDb } from "../../test-support/fakeIndexeddb";
 import {
-  LOCAL_DRAFTS_STORE,
-  openLocalDraftDatabase,
-} from "./local-draft-storage";
-import {
   createLocalDraft,
   deleteLocalDraft,
   getLocalDraft,
@@ -17,6 +13,27 @@ import {
 const userA = "user-a";
 const userB = "user-b";
 const seed = new Uint8Array([1, 2, 3, 4]);
+
+async function putStoredDraft(value: unknown): Promise<void> {
+  const request = indexedDB.open(
+    `lorebook-local-drafts:${encodeURIComponent(userA)}`,
+  );
+  const database = await new Promise<IDBDatabase>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction("drafts", "readwrite");
+      transaction.objectStore("drafts").put(value);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally {
+    database.close();
+  }
+}
 
 beforeEach(() => {
   vi.stubGlobal("indexedDB", createFakeIndexedDb().indexedDB);
@@ -149,17 +166,7 @@ describe("local drafts", () => {
 
   it("trata un borrador antiguo en creating sin lista como intento abierto", async () => {
     const draft = await createLocalDraft(userA, { seedYdoc: seed });
-    const database = await openLocalDraftDatabase(userA);
-    await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction(LOCAL_DRAFTS_STORE, "readwrite");
-      transaction
-        .objectStore(LOCAL_DRAFTS_STORE)
-        .put({ ...draft, status: "creating", creationAttempt: 1 });
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
-    database.close();
+    await putStoredDraft({ ...draft, status: "creating", creationAttempt: 1 });
 
     expect(
       await setLocalDraftCreationState(userA, draft.id, "local", 1),
