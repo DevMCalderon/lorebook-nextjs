@@ -45,6 +45,11 @@ Reglas:
 - `Entry` guarda `content` como `Json` (árbol de bloques de BlockNote) y
   `plainText`, que se **regenera en cada guardado**. Deben mantenerse
   sincronizados.
+- `Entry.draftCreationDigest` es el comprobante inmutable de la creación de un
+  borrador local: SHA-256 de propietario, UUID, padre y semilla original. Solo
+  lo escribe `createDraftEntry` al insertar la fila; no se actualiza cuando
+  cambia el documento editable y permite verificar reintentos sin comparar el
+  `ydoc` actual.
 - Los snapshots en `EntryVersion` se guardan como máximo cada 5 minutos y
   tienen `onDelete: Cascade`. Antes de restaurar una versión se guarda una
   copia del estado actual por si acaso.

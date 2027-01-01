@@ -75,7 +75,10 @@ presencia o navegación relacionada con el editor. Ver también
   originales mediante `createDraftEntry`, aplicar el título local con
   `updateEntryTitle` y solo entonces marcar el borrador como `created`. Si se
   pierde una respuesta antes de `created`, el reintento recupera la fila
-  existente mediante la idempotencia del servidor.
+  existente comparando el comprobante inmutable de creación, no el documento
+  editable. Si otra pestaña ya modificó el documento, la recuperación conserva
+  su `ydoc`, `content`, `plainText` y versión actuales; después se aplica el
+  título local según el flujo normal de materialización.
 - Un borrador con estado `created` no vuelve a llamar a `createDraftEntry`: su
   documento del servidor puede haber cambiado y ya no coincidir con la semilla.
   La activación de la sesión se hace después con `activateSync` usando la

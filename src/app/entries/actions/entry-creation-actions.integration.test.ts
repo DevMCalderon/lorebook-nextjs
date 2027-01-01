@@ -190,6 +190,48 @@ describe("createDraftEntry", () => {
     expect(row.name).toBe("Título ya guardado");
   });
 
+  it("recupera la creación aunque el documento del servidor haya cambiado", async () => {
+    const input = makeInput();
+    await createDraftEntry(input);
+    const edited = loadEntryDocument(decodeBase64(paragraphSeed));
+    try {
+      await prisma.entry.update({
+        where: { id: input.entryId },
+        data: {
+          name: "Editado tras perder la respuesta",
+          ydoc: edited.ydoc,
+          content: edited.blocks as object,
+          plainText: edited.plainText,
+          docVersion: 2,
+        },
+      });
+    } finally {
+      edited.doc.destroy();
+    }
+    const beforeRetry = await prisma.entry.findUniqueOrThrow({
+      where: { id: input.entryId },
+    });
+    revalidatePathMock.mockClear();
+
+    const retry = await createDraftEntry(input);
+
+    expect(retry).toEqual({
+      ok: true,
+      entry: {
+        id: input.entryId,
+        name: "Editado tras perder la respuesta",
+        type: "character",
+        parentId: null,
+        docVersion: 2,
+        docGeneration: 0,
+      },
+    });
+    await expect(
+      prisma.entry.findUniqueOrThrow({ where: { id: input.entryId } }),
+    ).resolves.toEqual(beforeRetry);
+    expect(revalidatePathMock).not.toHaveBeenCalled();
+  });
+
   it("resuelve dos llamadas concurrentes con éxito y una sola fila", async () => {
     const input = makeInput();
 

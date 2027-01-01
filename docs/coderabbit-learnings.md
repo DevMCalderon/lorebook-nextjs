@@ -42,6 +42,12 @@ agentes y revisores para evitar falsos positivos.
   quede ningún intento abierto, comprobado y escrito en la misma transacción:
   otra pestaña pudo reclamar el borrador y crear la fila durante la espera, o
   el último intento pudo liberarse mientras un intento anterior seguía activo.
+- **Comprobante de creación independiente del documento** (PR #23): comparar
+  el `ydoc` actual para confirmar un reintento de creación falla en cuanto otra
+  pestaña edita la entrada, porque el documento es mutable y el borrador queda
+  en `creating` sin salida. El servidor debe guardar un comprobante inmutable
+  de propietario, UUID, padre y semilla original, y usar ese comprobante para
+  recuperar la fila sin reemplazar el documento ya editado.
 - **Reserva exclusiva entre descarte y materialización** (PR #23):
   comprobar una condición antes de un await no impide que la otra operación
   empiece durante la espera (p. ej. la apertura de IndexedDB). Descarte y
