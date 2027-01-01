@@ -50,25 +50,29 @@ function inFlightKey(userId: string, draftId: string): string {
   return `${userId}\u0000${draftId}`;
 }
 
+// Sin Web Locks no hay forma segura de coordinar las pestañas: se rechaza antes
+// de leer o escribir el borrador en lugar de materializar sin exclusión.
+function requireDraftTabLocks(): LockManager {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (!locks) {
+    throw new NonRetryableSaveError(
+      "This browser cannot safely materialize local drafts. Use a secure context in an up-to-date browser.",
+    );
+  }
+  return locks;
+}
+
 // Reserva exclusiva entre pestañas por usuario y UUID. El Map `operations` solo
 // evita solaparse dentro de esta instancia; otra pestaña puede materializar el
 // mismo borrador y dejar un título viejo sobre la fila ya confirmada, así que
 // la exclusión vive en el almacenamiento compartido del navegador y cubre toda
-// la secuencia. Sin Web Locks no hay forma segura de coordinar las pestañas:
-// se rechaza antes de tocar el borrador en lugar de materializar sin exclusión.
-function withDraftTabLock<T>(
+// la secuencia.
+async function withDraftTabLock<T>(
   userId: string,
   draftId: string,
   task: () => Promise<T>,
 ): Promise<T> {
-  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-  if (!locks) {
-    return Promise.reject(
-      new NonRetryableSaveError(
-        "This browser cannot safely materialize local drafts. Use a secure context in an up-to-date browser.",
-      ),
-    );
-  }
+  const locks = requireDraftTabLocks();
   // lib.dom tipa request como Promise<T> con callback () => T, pero la API real
   // espera lo que devuelve el callback, así que T ya es el resultado de la tarea.
   return locks.request(
@@ -203,6 +207,7 @@ async function runMaterialization(
   userId: string,
   draftId: string,
 ): Promise<LocalDraft> {
+  requireDraftTabLocks();
   const chain = await resolveDraftChain(userId, draftId);
   let result: LocalDraft | null = null;
   for (const currentId of chain) {

@@ -272,6 +272,7 @@ describe("materialización entre pestañas", () => {
         });
       }
     }
+    expect(mocks.getLocalDraft).not.toHaveBeenCalled();
     expect(mocks.createDraftEntry).not.toHaveBeenCalled();
     expect(mocks.updateEntryTitle).not.toHaveBeenCalled();
     expect(drafts.get(key(user, draftId))).toMatchObject({
