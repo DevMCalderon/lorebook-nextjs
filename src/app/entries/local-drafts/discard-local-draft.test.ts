@@ -48,10 +48,22 @@ beforeEach(() => {
 
 describe("discardLocalDraft", () => {
   it("elimina primero los metadatos y después la persistencia Yjs", async () => {
-    await discardLocalDraft(user, draftId);
+    let finishDelete!: () => void;
+    const pendingDelete = new Promise<typeof draft>((resolve) => {
+      finishDelete = () => resolve(draft);
+    });
+    mocks.deleteLocalDraft.mockReturnValue(pendingDelete);
+
+    const task = discardLocalDraft(user, draftId);
+    await vi.waitFor(() =>
+      expect(mocks.deleteLocalDraft).toHaveBeenCalledWith(user, draftId),
+    );
+    expect(mocks.deleteLocalEntryPersistence).not.toHaveBeenCalled();
+
+    finishDelete();
+    await task;
 
     expect(mocks.getLocalDraft).toHaveBeenCalledWith(user, draftId);
-    expect(mocks.deleteLocalDraft).toHaveBeenCalledWith(user, draftId);
     expect(mocks.deleteLocalEntryPersistence).toHaveBeenCalledWith(draftId);
     expect(mocks.deleteLocalDraft.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.deleteLocalEntryPersistence.mock.invocationCallOrder[0],
