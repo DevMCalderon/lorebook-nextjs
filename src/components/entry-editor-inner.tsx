@@ -6,8 +6,10 @@ import type { SceneListItem } from "@/app/entries/scenes/actions/scene-types";
 import type { ParentCandidate } from "@/components/entry-parent-select";
 import { EntryEditorFrame } from "@/components/entry-editor/frame";
 import { FullBeforeCanvas } from "@/components/entry-editor/full-before-canvas";
-import { FullFloatingControls } from "@/components/entry-editor/full-floating-controls";
-import { FullOverlays } from "@/components/entry-editor/full-overlays";
+import {
+  FullFloatingControls,
+  FullOverlays,
+} from "@/components/entry-editor/full-overlays";
 import {
   FullFindBar,
   FullToolbarEnd,
@@ -33,23 +35,7 @@ type Props = {
   initialSectionHeadingLevel: SectionHeadingLevel;
 };
 
-type EntryEditorContentProps = {
-  initialParentId: string | null;
-  parentCandidates: ParentCandidate[];
-  entries?: EntryListItem[];
-  initialScenes: SceneListItem[];
-  initialSectionHeadingLevel: SectionHeadingLevel;
-};
-
 export function EntryEditorInner(props: Props) {
-  const {
-    initialParentId = null,
-    parentCandidates = [],
-    entries,
-    initialScenes = [],
-    initialSectionHeadingLevel,
-  } = props;
-
   return (
     <EntryEditorSessionProvider
       entryId={props.entryId}
@@ -61,24 +47,18 @@ export function EntryEditorInner(props: Props) {
       accountName={props.accountName}
       collaborationPollIntervalMs={props.collaborationPollIntervalMs}
     >
-      <EntryEditorContent
-        initialParentId={initialParentId}
-        parentCandidates={parentCandidates}
-        entries={entries}
-        initialScenes={initialScenes}
-        initialSectionHeadingLevel={initialSectionHeadingLevel}
-      />
+      <EntryEditorContent {...props} />
     </EntryEditorSessionProvider>
   );
 }
 
 function EntryEditorContent({
-  initialParentId,
-  parentCandidates,
+  initialParentId = null,
+  parentCandidates = [],
   entries,
-  initialScenes,
+  initialScenes = [],
   initialSectionHeadingLevel,
-}: EntryEditorContentProps) {
+}: Props) {
   // The desktop explorer starts open on entering an entry. On mobile this
   // state does not affect the Sheet, which owns its own control.
   const [isExplorerOpen, setIsExplorerOpen] = useState(true);

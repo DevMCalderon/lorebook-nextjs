@@ -33,28 +33,6 @@ vi.mock("./session", () => ({
   useEntryEditorSession: () => mockState.session,
 }));
 
-function makeSession(overrides: Record<string, unknown> = {}) {
-  return {
-    entryId: "entry-1",
-    editor: { focus: vi.fn(), blur: vi.fn() },
-    name: "Draft title",
-    isTitleTooLong: false,
-    saveError: null,
-    displayedSaveError: null,
-    combinedStatus: "synced",
-    collaborationSnapshot: null,
-    hasPendingEditorChanges: false,
-    waitingForInitialSeed: false,
-    initialSeedFailed: false,
-    wasCreatedInThisSession: false,
-    handleNameChange: vi.fn(),
-    handleNameFocus: vi.fn(),
-    handleNameBlur: vi.fn(),
-    retrySync: vi.fn(),
-    ...overrides,
-  };
-}
-
 function Probe({ name }: { name: string }) {
   return <span data-testid={name}>{name}</span>;
 }
@@ -84,7 +62,24 @@ beforeEach(() => {
   mockState.blockNoteMounts = 0;
   mockState.blockNoteUnmounts = 0;
   mockState.editors = [];
-  mockState.session = makeSession();
+  mockState.session = {
+    entryId: "entry-1",
+    editor: { focus: vi.fn(), blur: vi.fn() },
+    name: "Draft title",
+    isTitleTooLong: false,
+    saveError: null,
+    displayedSaveError: null,
+    combinedStatus: "synced",
+    collaborationSnapshot: null,
+    hasPendingEditorChanges: false,
+    waitingForInitialSeed: false,
+    initialSeedFailed: false,
+    wasCreatedInThisSession: false,
+    handleNameChange: vi.fn(),
+    handleNameFocus: vi.fn(),
+    handleNameBlur: vi.fn(),
+    retrySync: vi.fn(),
+  };
   Object.defineProperty(window, "matchMedia", {
     writable: true,
     value: vi.fn().mockImplementation((query: string) => ({

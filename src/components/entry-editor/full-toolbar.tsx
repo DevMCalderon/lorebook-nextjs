@@ -34,16 +34,6 @@ export function FullToolbarStart({
   const { isEditing } = useEntryEditorFrame();
 
   // Return focus to the editor after undo/redo so typing can continue.
-  function handleUndo() {
-    editor.undo();
-    editor.focus();
-  }
-
-  function handleRedo() {
-    editor.redo();
-    editor.focus();
-  }
-
   return (
     <>
       <MenuSeparator />
@@ -54,7 +44,10 @@ export function FullToolbarStart({
         title="Undo"
         className="button"
         disabled={!isEditing}
-        onClick={handleUndo}
+        onClick={() => {
+          editor.undo();
+          editor.focus();
+        }}
       >
         <Undo2 className="size-4" />
       </Button>
@@ -65,7 +58,10 @@ export function FullToolbarStart({
         title="Redo"
         className="button"
         disabled={!isEditing}
-        onClick={handleRedo}
+        onClick={() => {
+          editor.redo();
+          editor.focus();
+        }}
       >
         <Redo2 className="size-4" />
       </Button>

@@ -52,7 +52,6 @@ export function FullBeforeCanvas({
         entryId={entryId}
         initialScenes={initialScenes}
       />
-      {/* separator */}
       <div className="h-px w-full bg-border" />
       <div className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">

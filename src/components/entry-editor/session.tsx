@@ -1,7 +1,7 @@
 "use client";
 
-// Sesión de edición de una entry: colaboración, editor de bloques, título,
-// guardado y aviso de navegación. La interfaz se renderiza en sus hijos.
+// Entry editing session: collaboration, block editor, title, saving and
+// navigation guard. The interface is rendered by its children.
 import {
   createContext,
   useCallback,
@@ -107,8 +107,8 @@ export function EntryEditorSessionProvider({
   });
 
   useEffect(() => {
-    // Strict Mode ejecuta limpieza y un segundo montaje en desarrollo: hay
-    // que restaurar el ref para que los guardados sigan actualizando estado.
+    // Strict Mode runs cleanup and a second mount in development: restore the
+    // ref so saves keep updating state.
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
@@ -143,8 +143,8 @@ export function EntryEditorSessionProvider({
     };
 
     throwIfUnmounted();
-    // El título y el contenido pueden cambiar durante cualquiera de los dos
-    // guardados; repetimos hasta que ambos queden sin cambios pendientes.
+    // Title and content can change during either save; repeat until both have
+    // no pending changes.
     do {
       await flushLocalSave();
       throwIfUnmounted();
@@ -168,7 +168,7 @@ export function EntryEditorSessionProvider({
   useRegisterNavigationGuard({
     isDirty: hasPendingEditorChanges,
     flush: flushForNavigation,
-    // El guardado ya reportó un error concreto; no lo tapamos con el genérico.
+    // The save already reported a specific error; do not mask it with the generic one.
     onError: (message) => setSaveError((current) => current ?? message),
   });
 
@@ -203,7 +203,7 @@ export function EntryEditorSessionProvider({
   function retrySync() {
     setSaveError(null);
     void retryCollaboration().catch(() => {
-      // El snapshot de colaboración ya refleja el error para la interfaz.
+      // The collaboration snapshot already reflects the error for the UI.
     });
   }
 

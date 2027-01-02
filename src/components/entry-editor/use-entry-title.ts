@@ -1,7 +1,7 @@
 "use client";
 
-// Estado y guardado del título de la entry: debounce, reconciliación remota y
-// errores. La interfaz del campo sigue perteneciendo al editor.
+// Entry title state and saving: debounce, remote reconciliation and errors.
+// The field UI still belongs to the editor.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getEntryTitle,
@@ -42,8 +42,8 @@ export function useEntryTitle({
   const nameRef = useRef(initialName);
   const hasSelectedInitialTitleRef = useRef(false);
   const [isTitleFocused, setIsTitleFocused] = useState(false);
-  // El nombre del servidor solo se aplica a la interfaz cuando llega un valor
-  // nuevo; si el usuario está escribiendo o guardando, esperamos a que termine.
+  // The server name is only applied to the UI when a new value arrives; if the
+  // user is typing or saving, wait until they finish.
   const lastServerEntryNameRef = useRef(initialName);
   const pendingRemoteEntryNameRef = useRef<string | null>(null);
   const pendingRemoteEntryNameRevisionRef = useRef(-1);
@@ -52,7 +52,7 @@ export function useEntryTitle({
   const awaitingTitleReconciliationRef = useRef(false);
 
   const performSave = useCallback(async () => {
-    const currentName = nameRef.current; // <- lee siempre el valor más reciente
+    const currentName = nameRef.current; // Always read the latest value.
     if (!isEntryTitleWithinLimit(currentName)) {
       setSaveError(ENTRY_TITLE_TOO_LONG_MESSAGE);
       throw new EntryTitleValidationError();
@@ -61,12 +61,12 @@ export function useEntryTitle({
 
     const titleUpdateResult = await updateEntryTitle(entryId, currentName);
     if (!titleUpdateResult.ok) {
-      // Lanza para que el guardado quede pendiente y se muestre el error.
+      // Throw so the save stays pending and the error is shown.
       throw new EntrySaveError(titleUpdateResult.error);
     }
 
-    // Cualquier título remoto observado hasta aquí pudo leerse antes de
-    // esta escritura; la lectura fresca decide qué quedó en el servidor.
+    // Any remote title observed so far may have been read before this write;
+    // the fresh read decides what reached the server.
     const confirmationRevision =
       getLatestSnapshot()?.serverEntryNameRevision ?? 0;
     if (
@@ -79,9 +79,9 @@ export function useEntryTitle({
     const readStartRevision =
       getLatestSnapshot()?.serverEntryNameRevision ?? 0;
     try {
-      // El orden de llegada de las respuestas no ordena las escrituras:
-      // una lectura fresca confirma qué título quedó realmente en el
-      // servidor y lo deja pendiente aunque el sondeo ya lo hubiera visto.
+      // Response arrival order does not order writes: a fresh read confirms
+      // which title actually reached the server and keeps it pending even if
+      // polling already saw it.
       const latestEntryName = await getEntryTitle(entryId);
       const currentRevision =
         getLatestSnapshot()?.serverEntryNameRevision ?? 0;
@@ -89,15 +89,15 @@ export function useEntryTitle({
         if (currentRevision !== readStartRevision) {
           awaitingTitleReconciliationRef.current = true;
         } else if (latestEntryName !== null) {
-          // La confirmación es un título nuevo aunque coincida con el
-          // último sondeo; fuerza su aplicación al terminar el guardado.
+          // The confirmation is a new title even if it matches the last poll;
+          // force it to apply when the save finishes.
           awaitingTitleReconciliationRef.current = true;
           confirmServerEntryName(latestEntryName);
         }
       }
     } catch {
-      // El guardado ya quedó confirmado; no reutilizamos pendientes
-      // ambiguos y el próximo sondeo reconciliará el título.
+      // The save is already confirmed; do not reuse ambiguous pending values,
+      // and the next poll will reconcile the title.
       if (localEntryNameRevisionRef.current === localNameRevision) {
         awaitingTitleReconciliationRef.current = true;
       }
@@ -113,8 +113,8 @@ export function useEntryTitle({
     hasPendingChanges: hasPendingLocalSave,
   } = useDebouncedSave(performSave, {
     saveKey: `entry-title:${entryId}`,
-    // Un guardado viejo no debe pisar a una instancia nueva del editor, y los
-    // errores de validación o entry borrada no se arreglan reintentando.
+    // An old save must not overwrite a new editor instance, and validation
+    // errors or a deleted entry are not fixed by retrying.
     isRetryableError: (error) =>
       !(error instanceof EntryTitleValidationError) &&
       !(
@@ -131,8 +131,8 @@ export function useEntryTitle({
     },
   });
 
-  // Sincroniza el título cuando otra pestaña lo cambia. Es last-write-wins:
-  // nunca pisamos lo que el usuario está escribiendo en ese momento.
+  // Sync the title when another tab changes it. It is last-write-wins: never
+  // overwrite what the user is typing right now.
   const serverEntryName = collaborationSnapshot?.serverEntryName;
   const serverEntryNameRevision =
     collaborationSnapshot?.serverEntryNameRevision ?? 0;
@@ -192,8 +192,8 @@ export function useEntryTitle({
     pendingRemoteEntryNameRef.current = null;
     pendingRemoteEntryNameRevisionRef.current = -1;
     awaitingTitleReconciliationRef.current = false;
-    setName(value); // actualiza lo que se VE en pantalla
-    nameRef.current = value; // actualiza lo que se GUARDA (al instante, sin esperar)
+    setName(value); // Update what is shown on screen.
+    nameRef.current = value; // Update what gets saved immediately.
     setSaveError(null);
     if (!isEntryTitleWithinLimit(value)) return;
     scheduleSave();
@@ -202,8 +202,8 @@ export function useEntryTitle({
   function handleNameFocus(event: React.FocusEvent<HTMLInputElement>) {
     setIsTitleFocused(true);
 
-    // En una entry recién creada el campo muestra "Untitled" como texto real;
-    // seleccionarlo al primer foco permite reemplazarlo escribiendo.
+    // In a newly created entry the field shows "Untitled" as real text;
+    // selecting it on first focus lets the user replace it by typing.
     if (
       !wasCreatedInThisSession ||
       hasSelectedInitialTitleRef.current ||
@@ -223,8 +223,8 @@ export function useEntryTitle({
     setIsTitleFocused(false);
   }
 
-  // Mantiene el título de la pestaña del navegador sincronizado mientras se
-  // edita el nombre, sin esperar a recargar la página.
+  // Keep the browser tab title in sync while the name is edited, without
+  // waiting for a page reload.
   useEffect(() => {
     if (!name) return;
     document.title = `${name} - Lorebook`;
