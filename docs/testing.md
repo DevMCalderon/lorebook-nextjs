@@ -39,6 +39,9 @@ darlo por terminado.
   (`*.integration.test.ts`); importa `describe`, `it` y `expect` desde `vitest`.
 - Las pruebas de componentes usan Testing Library/jsdom. Los flujos críticos se
   cubren con **Playwright** (pocas E2E, pero claras).
+- Las reglas estructurales del editor (por ejemplo, no remontar BlockNote al
+  cambiar controles o estados) se cubren con pruebas de componente como
+  `src/components/entry-editor/frame.test.tsx`.
 - Server Components `async`: usa Playwright o prueba la Server Action
   directamente.
 - Toda función nueva de lógica (`src/lib`, `src/shared/lib`) o Server Action
