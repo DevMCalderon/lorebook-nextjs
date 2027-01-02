@@ -13,7 +13,13 @@ import {
   ENTRY_TITLE_TOO_LONG_MESSAGE,
   isEntryTitleWithinLimit,
 } from "@/lib/entry-title";
+import {
+  getLocalDraft,
+  updateLocalDraftTitle,
+} from "@/lib/local-drafts";
 import { hasPendingSave } from "@/lib/save-status";
+
+const LOCAL_DRAFT_NOT_FOUND_MESSAGE = "Local draft not found.";
 
 class EntryTitleValidationError extends Error {}
 class EntrySaveError extends Error {}
@@ -26,6 +32,7 @@ type Options = {
   confirmServerEntryName: (entryName: string) => void;
   collaborationSnapshot: CollaborationSnapshot | null;
   isMountedRef: React.RefObject<boolean>;
+  localDraft?: { userId: string };
 };
 
 export function useEntryTitle({
@@ -36,7 +43,9 @@ export function useEntryTitle({
   confirmServerEntryName,
   collaborationSnapshot,
   isMountedRef,
+  localDraft,
 }: Options) {
+  const localDraftUserId = localDraft?.userId;
   const [name, setName] = useState(initialName);
   const [saveError, setSaveError] = useState<string | null>(null);
   const nameRef = useRef(initialName);
@@ -58,6 +67,30 @@ export function useEntryTitle({
       throw new EntryTitleValidationError();
     }
     const localNameRevision = localEntryNameRevisionRef.current;
+
+    if (localDraftUserId !== undefined) {
+      const draft = await getLocalDraft(localDraftUserId, entryId);
+      if (!draft) {
+        throw new EntrySaveError(LOCAL_DRAFT_NOT_FOUND_MESSAGE);
+      }
+      if (draft.status !== "created") {
+        try {
+          await updateLocalDraftTitle(localDraftUserId, entryId, currentName);
+          if (isMountedRef.current) setSaveError(null);
+          return;
+        } catch (error) {
+          // Creation may have won the race between the read and the write;
+          // only a fresh created state moves this save to the server.
+          const latestDraft = await getLocalDraft(localDraftUserId, entryId);
+          if (!latestDraft) {
+            throw new EntrySaveError(LOCAL_DRAFT_NOT_FOUND_MESSAGE);
+          }
+          if (latestDraft.status !== "created") {
+            throw error;
+          }
+        }
+      }
+    }
 
     const titleUpdateResult = await updateEntryTitle(entryId, currentName);
     if (!titleUpdateResult.ok) {
@@ -104,7 +137,13 @@ export function useEntryTitle({
     }
 
     if (isMountedRef.current) setSaveError(null);
-  }, [entryId, getLatestSnapshot, confirmServerEntryName, isMountedRef]);
+  }, [
+    entryId,
+    getLatestSnapshot,
+    confirmServerEntryName,
+    isMountedRef,
+    localDraftUserId,
+  ]);
 
   const {
     status: localSaveStatus,
@@ -119,7 +158,8 @@ export function useEntryTitle({
       !(error instanceof EntryTitleValidationError) &&
       !(
         error instanceof EntrySaveError &&
-        error.message === "Entry not found."
+        (error.message === "Entry not found." ||
+          error.message === LOCAL_DRAFT_NOT_FOUND_MESSAGE)
       ),
     onError: (error) => {
       if (error instanceof EntryTitleValidationError) return;

@@ -115,6 +115,11 @@ presencia o navegación relacionada con el editor. Ver también
   únicamente si no queda ninguno abierto; un intento con respuesta perdida
   mantiene el bloqueo. Los borradores antiguos en `creating` sin lista se
   tratan como con un intento abierto. El título sigue siendo editable.
+- El editor guarda el título en los metadatos locales mientras el borrador está
+  en `local` o `creating`; cuando el borrador ya es `created`, usa el flujo
+  normal de servidor. Si la escritura local se rechaza porque la creación ganó
+  la carrera, se relee el estado y, si ya es `created`, se confirma por la vía
+  del servidor sin mostrar error.
 - El descarte local solo se permite con estado `local`. Descarte y
   materialización comparten una reserva exclusiva por borrador que se registra
   antes del primer await y se mantiene durante toda la operación: el descarte
