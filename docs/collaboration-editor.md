@@ -14,7 +14,9 @@ presencia o navegación relacionada con el editor. Ver también
   colaboración, editor de BlockNote, título, guardado y aviso de navegación, y
   se consume con `useEntryEditorSession`; el estado y guardado del título viven
   en `useEntryTitle` (`entry-editor/use-entry-title.ts`), con debounce,
-  reconciliación remota, validación y errores.
+  reconciliación remota, validación y errores. Acepta un modo opcional de
+  borrador local que consulta el estado fresco y enruta cada guardado entre
+  metadatos locales y servidor.
 - `EntryEditorFrame` posee el campo de título, la vista de BlockNote, el modo de
   edición móvil, el doble toque, la carga inicial y los errores globales, y
   expone `isEditing` con `useEntryEditorFrame`. Los controles completos viven en
@@ -119,7 +121,9 @@ presencia o navegación relacionada con el editor. Ver también
   en `local` o `creating`; cuando el borrador ya es `created`, usa el flujo
   normal de servidor. Si la escritura local se rechaza porque la creación ganó
   la carrera, se relee el estado y, si ya es `created`, se confirma por la vía
-  del servidor sin mostrar error.
+  del servidor sin mostrar error. Un guardado local correcto no consulta el
+  servidor; si el borrador no existe, falla como error definitivo sin escribir
+  en servidor.
 - El descarte local solo se permite con estado `local`. Descarte y
   materialización comparten una reserva exclusiva por borrador que se registra
   antes del primer await y se mantiene durante toda la operación: el descarte
