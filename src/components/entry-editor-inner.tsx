@@ -1,6 +1,5 @@
 "use client";
 import {
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -13,12 +12,11 @@ import type { SceneListItem } from "@/app/entries/scenes/actions/scene-types";
 import { EntryScenes } from "@/app/entries/scenes/components/entry-scenes";
 import { AppBlockNoteView } from "@/components/blocknote/app-blocknote-view";
 import { createNewSectionBlocks } from "@/components/blocknote/new-section-blocks";
-import { useAppBlockNoteEditor } from "@/components/blocknote/use-app-blocknote-editor";
+import { setEntryParent } from "@/app/entries/actions/entry-actions";
 import {
-  getEntryTitle,
-  setEntryParent,
-  updateEntryTitle,
-} from "@/app/entries/actions/entry-actions";
+  EntryEditorSessionProvider,
+  useEntryEditorSession,
+} from "@/components/entry-editor/session";
 import { CollaborationStatusIndicator } from "@/components/collaboration-status-indicator";
 import { SectionHeadingButton } from "@/components/section-heading-button";
 import { Input } from "@/components/ui/input";
@@ -31,27 +29,13 @@ import { EntryExplorerPanel } from "@/components/entry-explorer-panel";
 import { EntryExplorerSheet } from "@/components/entry-explorer-sheet";
 import { EntryFindBar } from "@/components/entry-find-bar";
 import { EntryMinimap } from "@/components/entry-minimap";
-import {
-  GuardedLink,
-  useRegisterNavigationGuard,
-} from "@/components/navigation-guard";
-import { useCollaborativeEntry } from "@/hooks/use-collaborative-entry";
-import { useDebouncedSave, type SaveStatus } from "@/hooks/use-debounced-save";
+import { GuardedLink } from "@/components/navigation-guard";
 import { useSectionHeadingLevel } from "@/hooks/use-section-heading-level";
-import type { CollaborationStatus } from "@/lib/collaboration/client-session";
-import {
-  ENTRY_TITLE_TOO_LONG_MESSAGE,
-  isEntryTitleWithinLimit,
-} from "@/lib/entry-title";
 import type { EntryListItem } from "@/lib/entry-tree";
 import type { SectionHeadingLevel } from "@/lib/section-heading-levels";
-import { hasPendingSave } from "@/lib/save-status";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
-import {
-  wasEntryCreatedInThisSession,
-  clearEntryCreatedInThisSession,
-} from "./entry-editor-session";
+import { clearEntryCreatedInThisSession } from "./entry-editor-session";
 import {
   ChevronDown,
   ChevronUp,
@@ -86,20 +70,6 @@ type Props = {
 const DOUBLE_TAP_DELAY_MS = 300;
 const DESKTOP_MEDIA_QUERY = "(min-width: 1024px)"; // breakpoint lg de Tailwind
 
-class EntryTitleValidationError extends Error {}
-class EntrySaveError extends Error {}
-
-function combineSaveStatus(
-  localStatus: SaveStatus,
-  collaborationStatus: CollaborationStatus | null,
-): CollaborationStatus {
-  if (localStatus === "saving") return "saving";
-  if (collaborationStatus === "error") return "error";
-  if (collaborationStatus === "offline") return "offline";
-  if (localStatus === "unsaved") return "pending";
-  return collaborationStatus ?? "connecting";
-}
-
 function subscribeToDesktopQuery(onChange: () => void) {
   const mediaQuery = window.matchMedia(DESKTOP_MEDIA_QUERY);
   mediaQuery.addEventListener("change", onChange);
@@ -120,34 +90,77 @@ function useIsDesktop() {
   );
 }
 
-export function EntryEditorInner({
-  entryId,
-  initialName,
-  initialContent,
-  initialYdocState = null,
-  initialDocVersion = 0,
-  initialDocGeneration = 0,
-  accountName = null,
-  collaborationPollIntervalMs = 3000,
-  initialParentId = null,
-  parentCandidates = [],
-  entries,
-  initialScenes = [],
-  initialSectionHeadingLevel,
-}: Props) {
-  const [name, setName] = useState(initialName);
-  const isDesktop = useIsDesktop();
-  const [wasCreatedInThisSession] = useState(() =>
-    wasEntryCreatedInThisSession(entryId),
+type EntryEditorContentProps = {
+  initialParentId: string | null;
+  parentCandidates: ParentCandidate[];
+  entries?: EntryListItem[];
+  initialScenes: SceneListItem[];
+  initialSectionHeadingLevel: SectionHeadingLevel;
+};
+
+export function EntryEditorInner(props: Props) {
+  const {
+    initialParentId = null,
+    parentCandidates = [],
+    entries,
+    initialScenes = [],
+    initialSectionHeadingLevel,
+  } = props;
+
+  return (
+    <EntryEditorSessionProvider
+      entryId={props.entryId}
+      initialName={props.initialName}
+      initialContent={props.initialContent}
+      initialYdocState={props.initialYdocState}
+      initialDocVersion={props.initialDocVersion}
+      initialDocGeneration={props.initialDocGeneration}
+      accountName={props.accountName}
+      collaborationPollIntervalMs={props.collaborationPollIntervalMs}
+    >
+      <EntryEditorContent
+        initialParentId={initialParentId}
+        parentCandidates={parentCandidates}
+        entries={entries}
+        initialScenes={initialScenes}
+        initialSectionHeadingLevel={initialSectionHeadingLevel}
+      />
+    </EntryEditorSessionProvider>
   );
-  const hasSelectedInitialTitleRef = useRef(false);
+}
+
+function EntryEditorContent({
+  initialParentId,
+  parentCandidates,
+  entries,
+  initialScenes,
+  initialSectionHeadingLevel,
+}: EntryEditorContentProps) {
+  const {
+    entryId,
+    editor,
+    name,
+    isTitleTooLong,
+    saveError,
+    displayedSaveError,
+    combinedStatus,
+    collaborationSnapshot,
+    hasPendingEditorChanges,
+    waitingForInitialSeed,
+    initialSeedFailed,
+    wasCreatedInThisSession,
+    handleNameChange,
+    handleNameFocus,
+    handleNameBlur,
+    retrySync: handleRetrySync,
+  } = useEntryEditorSession();
+  const isDesktop = useIsDesktop();
   const [isEditingOnMobile, setIsEditingOnMobile] = useState(
     wasCreatedInThisSession,
   );
   const isEditing = isDesktop || isEditingOnMobile;
   const [parentId, setParentId] = useState<string | null>(initialParentId);
   const [parentError, setParentError] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
   const {
     level: sectionHeadingLevel,
     error: sectionHeadingLevelError,
@@ -160,254 +173,8 @@ export function EntryEditorInner({
   const [isExplorerOpen, setIsExplorerOpen] = useState(true);
   const [isFindOpen, setIsFindOpen] = useState(false);
   const [findFocusRequest, setFindFocusRequest] = useState(0);
-
-  const nameRef = useRef(initialName);
   const parentIdRef = useRef<string | null>(initialParentId);
   const lastContentTapRef = useRef(0);
-  const isMountedRef = useRef(true);
-  const [isTitleFocused, setIsTitleFocused] = useState(false);
-  // El nombre del servidor solo se aplica a la interfaz cuando llega un valor
-  // nuevo; si el usuario está escribiendo o guardando, esperamos a que termine.
-  const lastServerEntryNameRef = useRef(initialName);
-  const pendingRemoteEntryNameRef = useRef<string | null>(null);
-  const pendingRemoteEntryNameRevisionRef = useRef(-1);
-  const processedServerEntryNameRevisionRef = useRef(0);
-  const localEntryNameRevisionRef = useRef(0);
-  const awaitingTitleReconciliationRef = useRef(false);
-
-  const {
-    collaboration,
-    snapshot: collaborationSnapshot,
-    getLatestSnapshot,
-    confirmServerEntryName,
-    flush: flushCollaboration,
-    retry: retryCollaboration,
-  } = useCollaborativeEntry({
-    entryId,
-    initialYdocState,
-    initialContent,
-    initialVersion: initialDocVersion,
-    initialGeneration: initialDocGeneration,
-    initialName,
-    accountName,
-    pollIntervalMs: collaborationPollIntervalMs,
-  });
-
-  useEffect(() => {
-    // Strict Mode ejecuta limpieza y un segundo montaje en desarrollo: hay
-    // que restaurar el ref para que los guardados sigan actualizando estado.
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
-
-  const performSave = useCallback(async () => {
-    const currentName = nameRef.current; // <- lee siempre el valor más reciente
-    if (!isEntryTitleWithinLimit(currentName)) {
-      setSaveError(ENTRY_TITLE_TOO_LONG_MESSAGE);
-      throw new EntryTitleValidationError();
-    }
-    const localNameRevision = localEntryNameRevisionRef.current;
-
-    const titleUpdateResult = await updateEntryTitle(entryId, currentName);
-    if (!titleUpdateResult.ok) {
-      // Lanza para que el guardado quede pendiente y se muestre el error.
-      throw new EntrySaveError(titleUpdateResult.error);
-    }
-
-    // Cualquier título remoto observado hasta aquí pudo leerse antes de
-    // esta escritura; la lectura fresca decide qué quedó en el servidor.
-    const confirmationRevision =
-      getLatestSnapshot()?.serverEntryNameRevision ?? 0;
-    if (
-      pendingRemoteEntryNameRevisionRef.current <= confirmationRevision
-    ) {
-      pendingRemoteEntryNameRef.current = null;
-      pendingRemoteEntryNameRevisionRef.current = -1;
-    }
-
-    const readStartRevision =
-      getLatestSnapshot()?.serverEntryNameRevision ?? 0;
-    try {
-      // El orden de llegada de las respuestas no ordena las escrituras:
-      // una lectura fresca confirma qué título quedó realmente en el
-      // servidor y lo deja pendiente aunque el sondeo ya lo hubiera visto.
-      const latestEntryName = await getEntryTitle(entryId);
-      const currentRevision =
-        getLatestSnapshot()?.serverEntryNameRevision ?? 0;
-      if (localEntryNameRevisionRef.current === localNameRevision) {
-        if (currentRevision !== readStartRevision) {
-          awaitingTitleReconciliationRef.current = true;
-        } else if (latestEntryName !== null) {
-          // La confirmación es un título nuevo aunque coincida con el
-          // último sondeo; fuerza su aplicación al terminar el guardado.
-          awaitingTitleReconciliationRef.current = true;
-          confirmServerEntryName(latestEntryName);
-        }
-      }
-    } catch {
-      // El guardado ya quedó confirmado; no reutilizamos pendientes
-      // ambiguos y el próximo sondeo reconciliará el título.
-      if (localEntryNameRevisionRef.current === localNameRevision) {
-        awaitingTitleReconciliationRef.current = true;
-      }
-    }
-
-    if (isMountedRef.current) setSaveError(null);
-  }, [entryId, getLatestSnapshot, confirmServerEntryName]);
-
-  const {
-    status: localSaveStatus,
-    scheduleSave,
-    flush: flushLocalSave,
-    hasPendingChanges: hasPendingLocalSave,
-  } = useDebouncedSave(performSave, {
-    saveKey: `entry-title:${entryId}`,
-    // Un guardado viejo no debe pisar a una instancia nueva del editor, y los
-    // errores de validación o entry borrada no se arreglan reintentando.
-    isRetryableError: (error) =>
-      !(error instanceof EntryTitleValidationError) &&
-      !(
-        error instanceof EntrySaveError &&
-        error.message === "Entry not found."
-      ),
-    onError: (error) => {
-      if (error instanceof EntryTitleValidationError) return;
-      setSaveError(
-        error instanceof EntrySaveError
-          ? error.message
-          : "Could not save your changes. Please try again.",
-      );
-    },
-  });
-
-  const flushForNavigation = useCallback(async () => {
-    const throwIfUnmounted = () => {
-      if (!isMountedRef.current) {
-        throw new Error("Editor is no longer mounted");
-      }
-    };
-
-    throwIfUnmounted();
-    // El título y el contenido pueden cambiar durante cualquiera de los dos
-    // guardados; repetimos hasta que ambos queden sin cambios pendientes.
-    do {
-      await flushLocalSave();
-      throwIfUnmounted();
-      await flushCollaboration();
-      throwIfUnmounted();
-    } while (
-      hasPendingLocalSave() ||
-      (getLatestSnapshot()?.hasPendingChanges ?? false)
-    );
-  }, [
-    flushLocalSave,
-    flushCollaboration,
-    hasPendingLocalSave,
-    getLatestSnapshot,
-  ]);
-
-  const hasPendingEditorChanges =
-    hasPendingSave(localSaveStatus) ||
-    (collaborationSnapshot?.hasPendingChanges ?? false);
-
-  useRegisterNavigationGuard({
-    isDirty: hasPendingEditorChanges,
-    flush: flushForNavigation,
-    // El guardado ya reportó un error concreto; no lo tapamos con el genérico.
-    onError: (message) => setSaveError((current) => current ?? message),
-  });
-
-  const editor = useAppBlockNoteEditor({
-    initialContent,
-    collaboration,
-    onChange: () => {
-      setSaveError(null);
-    },
-  });
-
-  // Sincroniza el título cuando otra pestaña lo cambia. Es last-write-wins:
-  // nunca pisamos lo que el usuario está escribiendo en ese momento.
-  const serverEntryName = collaborationSnapshot?.serverEntryName;
-  const serverEntryNameRevision =
-    collaborationSnapshot?.serverEntryNameRevision ?? 0;
-  useEffect(() => {
-    if (serverEntryName === undefined) return;
-    if (
-      serverEntryNameRevision <= processedServerEntryNameRevisionRef.current
-    ) {
-      return;
-    }
-    processedServerEntryNameRevisionRef.current = serverEntryNameRevision;
-
-    const shouldForceReconcile = awaitingTitleReconciliationRef.current;
-    awaitingTitleReconciliationRef.current = false;
-    if (
-      !shouldForceReconcile &&
-      serverEntryName === lastServerEntryNameRef.current
-    ) {
-      return;
-    }
-
-    lastServerEntryNameRef.current = serverEntryName;
-    if (isTitleFocused || hasPendingSave(localSaveStatus)) {
-      pendingRemoteEntryNameRef.current = serverEntryName;
-      pendingRemoteEntryNameRevisionRef.current = serverEntryNameRevision;
-      return;
-    }
-
-    pendingRemoteEntryNameRef.current = null;
-    pendingRemoteEntryNameRevisionRef.current = -1;
-    if (nameRef.current === serverEntryName) return;
-    nameRef.current = serverEntryName;
-    setName(serverEntryName);
-  }, [
-    serverEntryName,
-    serverEntryNameRevision,
-    isTitleFocused,
-    localSaveStatus,
-  ]);
-
-  useEffect(() => {
-    if (isTitleFocused || hasPendingSave(localSaveStatus)) return;
-
-    const pendingName = pendingRemoteEntryNameRef.current;
-    if (pendingName === null) return;
-    pendingRemoteEntryNameRef.current = null;
-    pendingRemoteEntryNameRevisionRef.current = -1;
-    if (nameRef.current === pendingName) return;
-
-    nameRef.current = pendingName;
-    setName(pendingName);
-  }, [isTitleFocused, localSaveStatus]);
-
-  const collaborationStatus = collaborationSnapshot?.status ?? null;
-  const combinedStatus = combineSaveStatus(
-    localSaveStatus,
-    collaborationStatus,
-  );
-  const waitingForInitialSeed =
-    initialYdocState === null &&
-    collaborationSnapshot !== null &&
-    !collaborationSnapshot.initialSyncComplete;
-  const initialSeedFailed =
-    waitingForInitialSeed &&
-    (collaborationStatus === "error" || collaborationStatus === "offline");
-  const isTitleTooLong = !isEntryTitleWithinLimit(name);
-  const displayedSaveError =
-    (isTitleTooLong ? ENTRY_TITLE_TOO_LONG_MESSAGE : null) ??
-    saveError ??
-    (!waitingForInitialSeed && collaborationStatus === "error"
-      ? (collaborationSnapshot?.error ?? "Could not sync")
-      : null);
-
-  function handleRetrySync() {
-    setSaveError(null);
-    void retryCollaboration().catch(() => {
-      // El snapshot de colaboración ya refleja el error para la interfaz.
-    });
-  }
 
   async function handleParentChange(nextParentId: string | null) {
     const previous = parentIdRef.current;
@@ -422,46 +189,6 @@ export function EntryEditorInner({
       setParentError(result.error);
     }
   }
-
-  function handleNameChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const value = e.target.value;
-    localEntryNameRevisionRef.current += 1;
-    pendingRemoteEntryNameRef.current = null;
-    pendingRemoteEntryNameRevisionRef.current = -1;
-    awaitingTitleReconciliationRef.current = false;
-    setName(value); // actualiza lo que se VE en pantalla
-    nameRef.current = value; // actualiza lo que se GUARDA (al instante, sin esperar)
-    setSaveError(null);
-    if (!isEntryTitleWithinLimit(value)) return;
-    scheduleSave();
-  }
-
-  function handleNameFocus(event: React.FocusEvent<HTMLInputElement>) {
-    setIsTitleFocused(true);
-
-    // En una entry recién creada el campo muestra "Untitled" como texto real;
-    // seleccionarlo al primer foco permite reemplazarlo escribiendo.
-    if (
-      !wasCreatedInThisSession ||
-      hasSelectedInitialTitleRef.current ||
-      nameRef.current !== "Untitled"
-    ) {
-      return;
-    }
-
-    hasSelectedInitialTitleRef.current = true;
-    const input = event.currentTarget;
-    requestAnimationFrame(() => {
-      if (document.activeElement === input) input.select();
-    });
-  }
-
-  // Mantiene el título de la pestaña del navegador sincronizado mientras se
-  // edita el nombre, sin esperar a recargar la página.
-  useEffect(() => {
-    if (!name) return;
-    document.title = `${name} - Lorebook`;
-  }, [name]);
 
   // Ctrl/Cmd+F abre el buscador de la entry en lugar del buscador del navegador.
   useEffect(() => {
@@ -588,7 +315,7 @@ export function EntryEditorInner({
               value={name}
               onChange={handleNameChange}
               onFocus={handleNameFocus}
-              onBlur={() => setIsTitleFocused(false)}
+              onBlur={handleNameBlur}
               readOnly={!isEditing}
               aria-invalid={isTitleTooLong || undefined}
               placeholder="Untitled"
