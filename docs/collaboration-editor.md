@@ -9,6 +9,14 @@ presencia o navegación relacionada con el editor. Ver también
 - El editor se carga con `dynamic(..., { ssr: false })` porque BlockNote no es
   SSR-friendly. Mantén `EntryEditor` (`src/components/entry-editor.tsx`) como
   wrapper de import dinámico y `EntryEditorInner` como componente cliente interno.
+- La edición se separa en sesión (`entry-editor/session.tsx`), marco persistente
+  (`entry-editor/frame.tsx`) y controles. El marco posee el campo de título, la
+  vista de BlockNote, el modo de edición móvil, la carga inicial y los errores
+  globales; los controles ocupan espacios fijos. Nunca envuelvas ni sustituyas
+  el marco o el lienzo de forma condicional: cambiar de controles debe cambiar
+  solo el contenido de los espacios para no remontar BlockNote ni perder foco,
+  scroll o deshacer. La carga y el error inicial tampoco deben desmontar la
+  vista del editor.
 - El autoguardado usa debounce de 1500 ms en `useDebouncedSave`. Los callbacks
   que leen estado desde timers deben usar refs para evitar closures obsoletos.
 - Antes de iniciar un guardado se espera a cualquier guardado en vuelo para
