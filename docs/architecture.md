@@ -92,7 +92,8 @@ Reglas:
   si el elemento no es un botón, `nativeButton={false}`.
 - **BlockNote:** se carga con `dynamic(..., { ssr: false })`; mantén
   `EntryEditor` dividido en un wrapper de import dinámico y un componente
-  cliente interno.
+  cliente interno. La sesión, el marco persistente y los controles completos
+  del editor están separados; ver [collaboration-editor.md](collaboration-editor.md).
 - **Autosave:** debounce de 1500 ms; si un callback de `setTimeout` lee estado,
   guarda el valor reciente en un `useRef` para evitar closures obsoletos. Ver
   [collaboration-editor.md](collaboration-editor.md).

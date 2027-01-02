@@ -9,6 +9,27 @@ presencia o navegación relacionada con el editor. Ver también
 - El editor se carga con `dynamic(..., { ssr: false })` porque BlockNote no es
   SSR-friendly. Mantén `EntryEditor` (`src/components/entry-editor.tsx`) como
   wrapper de import dinámico y `EntryEditorInner` como componente cliente interno.
+- La edición se separa en sesión (`entry-editor/session.tsx`), marco persistente
+  (`entry-editor/frame.tsx`) y controles. `EntryEditorSessionProvider` agrupa
+  colaboración, editor de BlockNote, título, guardado y aviso de navegación, y
+  se consume con `useEntryEditorSession`; el estado y guardado del título viven
+  en `useEntryTitle` (`entry-editor/use-entry-title.ts`), con debounce,
+  reconciliación remota, validación y errores.
+- `EntryEditorFrame` posee el campo de título, la vista de BlockNote, el modo de
+  edición móvil, el doble toque, la carga inicial y los errores globales, y
+  expone `isEditing` con `useEntryEditorFrame`. Los controles completos viven en
+  `full-toolbar.tsx`, `full-before-canvas.tsx` y `full-overlays.tsx`, y llenan
+  espacios fijos (`toolbarStart`, `toolbarEnd`, `findBar`, `beforeCanvas`,
+  `overlays` y `floatingControls`). `EntryEditorInner` compone proveedor, marco y
+  controles, y conserva en su composición los estados que cruzan espacios
+  (explorador y buscador abiertos, atajo de búsqueda); los estados locales de
+  padre, escenas y encabezados quedan en sus controles.
+- Nunca envuelvas ni sustituyas el marco o el lienzo de forma condicional:
+  cambiar de controles debe cambiar solo el contenido de los espacios para no
+  remontar BlockNote ni perder foco, scroll o deshacer. La carga y el error
+  inicial tampoco deben desmontar la vista del editor. La prueba estructural
+  `entry-editor/frame.test.tsx` comprueba que cambiar espacios y alternar
+  carga/error conserva el montaje, la instancia del editor y el foco del título.
 - El autoguardado usa debounce de 1500 ms en `useDebouncedSave`. Los callbacks
   que leen estado desde timers deben usar refs para evitar closures obsoletos.
 - Antes de iniciar un guardado se espera a cualquier guardado en vuelo para
